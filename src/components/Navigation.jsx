@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@contexts/AuthContext';
 import { useTheme } from '@contexts/ThemeContext';
+import { crossFade } from './Effects';
 import { GALLERY_THEMES } from '../styles/theme.gallery.js';
 import { loadThemeFonts } from '../styles/theme.compiler.js';
 import { NotificationsMenu } from './AppNotifications';
@@ -163,7 +164,7 @@ export const Navigation = ({
     const menuItems = [...navigationItems.filter((item) => item.id !== lastMenuId), ...navigationItems.filter((item) => item.id === lastMenuId)];
 
     const handleNavigation = (path) => {
-        navigate(path);
+        crossFade(() => navigate(path));
     };
 
     const handleLogout = async () => {

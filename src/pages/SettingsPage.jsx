@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '@contexts/AuthContext';
 import { useTheme } from '@contexts/ThemeContext';
+import { AppearancePanel } from '@components/Effects';
 import { useNotification } from '@contexts/NotificationContext';
 import { authService } from '@/client/auth.client';
 import { userService } from '@/client/user.client';
@@ -1278,7 +1279,8 @@ const AppearanceTab = ({ user }) => {
 
     return (
         <Container layout="flex-column" gap="md" padding="none" width="100%">
-            <Section title="Built-in themes" note="Use one as it is, or copy it as the start of your own. Every theme has a light and a dark variant.">
+            <AppearancePanel themes={(
+                <Container layout="flex-column" gap="sm" padding="none" width="100%">
                 <Switch size="sm" label={`Use the dark variant of ${themes?.[currentTheme]?.name || 'this theme'}`} checked={mode === 'dark'} onChange={() => setMode(mode === 'dark' ? 'light' : 'dark')} />
                 <Container layout="grid" columns="auto-sm" gap="sm" padding="none" width="100%">
                     {BUILT_IN.map((slug) => {
@@ -1302,9 +1304,8 @@ const AppearanceTab = ({ user }) => {
                         );
                     })}
                 </Container>
-            </Section>
-
-            <Divider color="surface" margin="xs" />
+                </Container>
+            )} />
 
             <Section
                 title="My themes"

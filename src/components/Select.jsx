@@ -186,6 +186,16 @@ export const Select = ({
     const toggleDropdown = (open) => {
         if (open && !menu) return;
         if (open) positionDropdown();
+        // With the dropdown-exit effect on, a copy of the closing list fades out where it stood.
+        if (!open && isOpen && listRef.current && document.body.classList.contains('fx-select-exit')) {
+            const ghost = listRef.current.cloneNode(true);
+            ghost.classList.add('select-dropdown-leaving');
+            ghost.setAttribute('aria-hidden', 'true');
+            ghost.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+            document.body.appendChild(ghost);
+            ghost.scrollTop = listRef.current.scrollTop;
+            setTimeout(() => ghost.remove(), 200);
+        }
         setIsOpen(open);
     };
 
