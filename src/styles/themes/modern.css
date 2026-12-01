@@ -24,8 +24,8 @@
   --success-color: #1E7A3A;
   --success-accent-color: #155C2A;
 
-  --warning-color: #E88500;
-  --warning-accent-color: #C06800;
+  --warning-color: #D18F0A;
+  --warning-accent-color: color-mix(in srgb, #D18F0A 80%, #000000);
 
   --error-color: #CC2200;
   --error-accent-color: #991800;
