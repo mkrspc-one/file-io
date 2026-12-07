@@ -19,7 +19,8 @@ import {
     LoadingText,
     Divider,
     Select,
-    ButtonGroup
+    ButtonGroup,
+    Chart
 } from '@components/Components';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -706,14 +707,16 @@ const DashboardPage = () => {
         }
         (async () => {
             try {
-                const [userStatsRes, connectionCounts] = await Promise.all([
+                const [userStatsRes, connectionCounts, fileStatsRes] = await Promise.all([
                     userService.getUserStatsByUserId(user.id).catch(() => null),
-                    userService.getConnectionCounts(user.id).catch(() => null)
+                    userService.getConnectionCounts(user.id).catch(() => null),
+                    fileService.getFileSystemStats().catch(() => null)
                 ]);
                 const fileData = userStatsRes?.stats?.files ?? {};
                 setStats({
                     totalFiles: fileData.totalFiles ?? 0,
                     totalStorage: fileData.totalStorage ?? 0,
+                    storageByKind: (fileStatsRes?.myStorage || []).filter((entry) => entry.bytes > 0).map((entry) => ({ kind: entry.kind, mb: +(entry.bytes / 1048576).toFixed(2) })),
                     connections: connectionCounts?.data?.connectionCount ?? 0,
                     pending: connectionCounts?.data?.pendingCount ?? 0
                 });
@@ -796,6 +799,12 @@ const DashboardPage = () => {
                         accent="var(--warning-color)"
                     />
                 </Container>
+
+                {stats?.storageByKind?.length > 0 && (
+                    <Card padding="md" minWidth="0">
+                        <Chart data={stats.storageByKind} kind="segmented" x="kind" y="mb" unit="MB" title="Storage by file type" height={200} />
+                    </Card>
+                )}
 
                 <NotificationsCard subscribe={(callback) => fileService.onFileNotification(callback)} />
 

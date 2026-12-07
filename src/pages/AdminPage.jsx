@@ -13,6 +13,16 @@ import {
     ButtonGroup, Chart
 } from '@components/Components';
 
+// Sign-ups a day over the last 30 days, from the users overview.
+const SignupChart = ({ stats }) => {
+    const signups = (stats?.signups || []).map((entry) => ({ day: new Date(`${entry.day}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), signups: entry.count }));
+    if (!signups.length) return null;
+    return <Card padding="md" minWidth="0"><Chart data={signups} kind="line" x="day" y="signups" title="Sign-ups a day, last 30 days" height={200} /></Card>;
+};
+
+// How the requests ended, as shares of all requests.
+const statusRows = (stats) => (stats?.breakdowns?.statusCodes || []).map((stat) => ({ status: String(stat._id).replace(/^\dxx-/, ''), requests: stat.count }));
+
 // The server's traffic as charts: requests a day by how they ended, response time a day, and today hour by hour.
 const LogCharts = ({ stats }) => {
     const daily = stats?.trafficPatterns?.daily || [];
@@ -22,12 +32,17 @@ const LogCharts = ({ stats }) => {
     const outcomes = daily.map((day) => ({ day: shortDay(day.day), Answered: Math.max(0, day.requests - day.refused - day.errors), Refused: day.refused, 'Server errors': day.errors }));
     const speed = daily.filter((day) => day.requests > 0).map((day) => ({ day: shortDay(day.day), ms: day.avgResponseTime }));
     const byHour = new Map(hours.map((entry) => [Number(entry._id?.hour ?? entry._id), entry.count]));
+    const weekHours = stats?.trafficPatterns?.weekHours || [];
+    const weekGrid = weekHours.some((row) => row.total > 0) ? weekHours.map((row) => ({ day: row.day, ...Object.fromEntries(row.hours.map((count, hour) => [String(hour).padStart(2, '0'), count])) })) : [];
+    const histogram = (stats?.performance?.histogram || []).some((bucket) => bucket.count > 0) ? stats.performance.histogram.map((bucket) => ({ range: bucket.label, requests: bucket.count })) : [];
     const today = hours.length ? Array.from({ length: Math.max(new Date().getUTCHours(), ...byHour.keys()) + 1 }, (_, hour) => ({ hour: `${String(hour).padStart(2, '0')}:00`, requests: byHour.get(hour) || 0 })) : [];
     return (
         <Container layout="grid" columns="auto-lg" gap="md" padding="none" width="100%" align="stretch">
             {outcomes.length > 0 && <Card padding="md" minWidth="0"><Chart data={outcomes} kind="stacked" x="day" title="Requests a day, last 30 days" height={200} /></Card>}
             {speed.length > 1 && <Card padding="md" minWidth="0"><Chart data={speed} kind="line" x="day" y="ms" unit="ms" title="Average response time a day" height={200} /></Card>}
             {today.length > 0 && <Card padding="md" minWidth="0"><Chart data={today} kind="column" x="hour" y="requests" title="Requests today, by hour (UTC)" height={200} /></Card>}
+            {weekGrid.length > 0 && <Card padding="md" minWidth="0"><Chart data={weekGrid} kind="heatmap" x="day" title="Requests by weekday and hour (UTC), last 7 days" height={220} /></Card>}
+            {histogram.length > 0 && <Card padding="md" minWidth="0"><Chart data={histogram} kind="column" x="range" y="requests" title="Response times, last 7 days" height={220} /></Card>}
         </Container>
     );
 };
@@ -655,6 +670,8 @@ const AdminPage = () => {
                                 byUser: fsd?.recentActivity?.topUsers || []
                             },
                             compression: fsd?.compressionStats || null,
+                            uploadsPerDay: fsd?.uploadsPerDay || [],
+                            sizeHistogram: fsd?.sizeHistogram || [],
                             recentActivity: {
                                 recentFiles: fsd?.recentActivity?.recentFiles || 0,
                                 timeframe: fsd?.recentActivity?.timeframe || '7 days',
@@ -1052,6 +1069,16 @@ const AdminPage = () => {
                                         </Container>
                                     </Panel>
                                 </Container>
+                                {(adminData.files?.uploadsPerDay?.length > 0 || adminData.files?.sizeHistogram?.some((bucket) => bucket.count > 0)) && (
+                                    <Container layout="grid" columns="auto-lg" gap="md" padding="none" width="100%" align="stretch">
+                                        {adminData.files?.uploadsPerDay?.length > 0 && (
+                                            <Card padding="md" minWidth="0"><Chart data={adminData.files.uploadsPerDay.map((entry) => ({ day: new Date(`${entry.day}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), uploads: entry.files }))} kind="line" x="day" y="uploads" title="Files uploaded a day, last 30 days" height={200} /></Card>
+                                        )}
+                                        {adminData.files?.sizeHistogram?.some((bucket) => bucket.count > 0) && (
+                                            <Card padding="md" minWidth="0"><Chart data={adminData.files.sizeHistogram.map((bucket) => ({ size: bucket.label, files: bucket.count }))} kind="column" x="size" y="files" title="File sizes" height={200} /></Card>
+                                        )}
+                                    </Container>
+                                )}
                                 <Panel title="Bulk operations">
                                     <ButtonGroup spaced selectable={false} justify="start">
                                         <Button size="sm" color="error" selected={activeBulk === 'delete'} onClick={() => setActiveBulk(activeBulk === 'delete' ? null : 'delete')}>
@@ -1081,6 +1108,7 @@ const AdminPage = () => {
                                     <StatTile icon="FiUserPlus" label="New this week" value={adminData.userStats?.summary?.newThisWeek || 0} accent="var(--tertiary-accent-color, var(--tertiary-color))" />
                                     <StatTile icon="FiShield" label="Admins" value={adminData.userStats?.summary?.adminUsers || 0} accent="var(--warning-color)" />
                                 </Container>
+                                <SignupChart stats={adminData.userStats} />
                                 {adminData.users && Array.isArray(adminData.users) && adminData.users.length > 0 ? (
                                     <Panel title={`All users (${adminData.users.length})`}>
                                         <Data
@@ -1159,16 +1187,9 @@ const AdminPage = () => {
                                         />
                                     </Panel>
                                 ) : <EmptyState icon="FiFileText" message="No system logs available" />}
-                                {adminData.logStats?.breakdowns?.statusCodes && (
+                                {statusRows(adminData.logStats).length > 0 && (
                                     <Panel title="Status codes">
-                                        <Container layout="grid" columns="auto-sm" gap="md" padding="none" width="100%">
-                                            {adminData.logStats.breakdowns.statusCodes.map((stat, index) => (
-                                                <Container key={index} layout="flex-column" gap="xs" padding="none" style={{ minWidth: 0 }}>
-                                                    <MetricRow label={String(stat._id)} value={stat.count?.toLocaleString()} />
-                                                    <ProgressBar value={stat.count} max={adminData.logStats.overview?.totalLogs || 1} color={String(stat._id).startsWith('2') ? 'success' : String(stat._id).startsWith('4') ? 'warning' : String(stat._id).startsWith('5') ? 'error' : 'primary'} size="xs" width="100%" />
-                                                </Container>
-                                            ))}
-                                        </Container>
+                                        <Chart data={statusRows(adminData.logStats)} kind="donut" x="status" y="requests" height={200} />
                                     </Panel>
                                 )}
                             </>

@@ -2,6 +2,7 @@ import React, { forwardRef, useMemo, useRef } from 'react';
 import { ThemeProvider, useTheme } from '@contexts/ThemeContext';
 import { useGeniePortal } from './Genie';
 import { BackgroundEffect, getBackgroundClass, STATUS_COLORS } from './Page';
+import { useReveal } from './Container';
 
 /**
  * Card - Themed card component for content containers
@@ -61,6 +62,8 @@ export const Card = forwardRef(({
     genieTrigger = 'click', // 'click', 'hover', 'contextmenu'
     onGenieShow = null, // Callback when genie shows
     onGenieHide = null, // Callback when genie hides
+    reveal = null, // null, 'up', 'down', 'left', 'right', 'scale', 'blur': rises, slides, grows or comes into focus once as it scrolls into view
+    revealDelay = 0, // 0 to 5: steps of delay before it reveals, to stagger parts that arrive together
     ...props
 }, ref) => {
     const {currentTheme: globalTheme} = useTheme();
@@ -172,6 +175,7 @@ export const Card = forwardRef(({
 
     // Genie integration using simplified portal hook
     const cardRef = ref || useRef(null);
+    const {revealClass, revealProps} = useReveal(cardRef, reveal, revealDelay);
     const {triggerProps, GeniePortal} = useGeniePortal(
         genieConfig,
         cardRef,
@@ -298,7 +302,8 @@ export const Card = forwardRef(({
             ref={cardRef}
             {...domProps}
             {...triggerProps}
-            className={`card themed-card ${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()} ${getWrapClass()} ${getMarginClass()} ${hoverClass} ${borderClass} ${flexFillClass} ${spanClass} ${getJustifySelfClass()} ${genie ? 'genie-trigger' : ''} ${backgroundClass} theme-${cardTheme} ${className}`}
+            className={`card themed-card ${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()} ${getWrapClass()} ${getMarginClass()} ${hoverClass} ${borderClass} ${flexFillClass} ${spanClass} ${getJustifySelfClass()} ${genie ? 'genie-trigger' : ''} ${backgroundClass} ${revealClass} theme-${cardTheme} ${className}`}
+            {...revealProps}
             data-theme={cardTheme}
             data-theme-source={theme ? 'local' : 'inherited'}
 

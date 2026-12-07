@@ -182,7 +182,7 @@ export const Navigation = ({
 
     // Genie content with navigation menu
     const genieContent = (
-        <Container layout="flex-column" gap="sm" padding="sm">
+        <Container className="nav-menu" layout="flex-column" gap="sm" padding="sm">
             {/* Header */}
             <Container layout="flex" justify="between" align="center" gap="md" width="100%">
                 <Typography as="h4" size="sm" weight="semibold">
