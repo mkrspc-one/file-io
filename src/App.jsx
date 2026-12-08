@@ -8,6 +8,7 @@ import { NotificationProvider } from '@contexts/NotificationContext';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
+import LegalPage from './pages/LegalPage';
 import ForgotPasswordPage, { ResetPasswordPage, VerifyEmailPage } from './pages/ForgotPasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import FilesPage from './pages/FilesPage';
@@ -32,6 +33,8 @@ function AppRouter() {
         } />
 
         {/* Authentication routes */}
+        <Route path="/terms" element={<LegalPage which="terms" />} />
+        <Route path="/privacy" element={<LegalPage which="privacy" />} />
         <Route path="/login" element={
           <RouteAccessControl path="/login">
             <LoginPage />

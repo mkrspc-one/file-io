@@ -8,7 +8,8 @@ import {
     Input,
     Button,
     Typography,
-    Icon
+    Icon,
+    Switch
 } from '@components/Components';
 
 export const BY_WORDS = { splitBy: 'words' };
@@ -24,6 +25,7 @@ const SignupPage = () => {
         confirmPassword: ''
     });
     const [isLoading, setIsLoading] = useState(false);
+    const [agreed, setAgreed] = useState(false);
     const [fieldErrors, setFieldErrors] = useState({});
     const { signup } = useAuth();
 
@@ -59,7 +61,7 @@ const SignupPage = () => {
         setIsLoading(true);
 
         try {
-            const signupData = { ...formData };
+            const signupData = { ...formData, acceptTerms: true };
             delete signupData.confirmPassword;
 
             await signup(signupData);
@@ -82,7 +84,8 @@ const SignupPage = () => {
         formData.username &&
         formData.email &&
         formData.password &&
-        formData.confirmPassword;
+        formData.confirmPassword &&
+        agreed;
 
     return (
         <Page layout="flex" align="center" justify="center" background="waves" backgroundFade="radial">
@@ -199,6 +202,13 @@ const SignupPage = () => {
                             />
                             </Container>
 
+                            <Container layout="flex-column" gap="xs" padding="none" width="100%">
+                                <Switch size="sm" label="I am 16 or older and agree to the Terms of Service, and I have read the Privacy Policy." checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+                                <Container layout="flex" gap="xs" padding="none">
+                                    <Button size="xxs" variant="ghost" onClick={() => window.open('/terms', '_blank', 'noopener')}>Terms of Service</Button>
+                                    <Button size="xxs" variant="ghost" onClick={() => window.open('/privacy', '_blank', 'noopener')}>Privacy Policy</Button>
+                                </Container>
+                            </Container>
                             <Button
                                 type="submit"
                                 color="primary"
