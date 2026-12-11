@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@contexts/AuthContext';
 import { useNotification } from '@contexts/NotificationContext';
 import { appService } from '@/client/app.client';
@@ -9,12 +10,16 @@ import Container from './Container';
 import Icon from './Icon';
 import Typography from './Typography';
 
+// Where a notice points: the page it names, which is only ever a page of this app.
+const whereOf = (notice) => (typeof notice.path === 'string' && /^\/(?!\/)/.test(notice.path) ? notice.path : null);
+
 /**
  * The only place notices about what the server did are raised: every one comes
  * from a WebSocket event, so the same thing can never be announced twice.
  */
 const AppNotifications = () => {
     const { user } = useAuth();
+    const navigate = useNavigate();
     const { success, info, warning, error } = useNotification();
     const userId = user?.id || user?._id;
 
@@ -28,9 +33,14 @@ const AppNotifications = () => {
             if (!data.message) return;
             // Nothing is said about the page the person is looking at, query and all (an Arena project is /arena?project=...).
             if (data.path && [window.location.pathname, window.location.pathname + window.location.search].includes(data.path)) return;
-            (show[data.level] || info)(data.message, data.title ? { title: data.title } : {});
+            // A notice about a page of the app (a chat whose reply is ready, a finished download) opens it from the notice itself.
+            const where = whereOf(data);
+            (show[data.level] || info)(data.message, {
+                ...(data.title ? { title: data.title } : {}),
+                ...(where ? { timed: true, actions: [{ label: 'Open', onClick: () => navigate(where) }, { label: 'Dismiss', color: 'secondary' }] } : {})
+            });
         });
-    }, [userId, success, info, warning, error]);
+    }, [userId, success, info, warning, error, navigate]);
 
     return null;
 };
@@ -57,6 +67,7 @@ const timeAgo = (date) => {
  * subscribe(callback) should call back when a new notice arrives and return a cleanup function.
  */
 export const NotificationsCard = ({ subscribe = null }) => {
+    const navigate = useNavigate();
     const [list, setList] = useState(null);
     const [unread, setUnread] = useState(0);
     const subscribeRef = useRef(subscribe);
@@ -87,19 +98,19 @@ export const NotificationsCard = ({ subscribe = null }) => {
     const notices = list || [];
 
     const details = (
-        <Container layout="flex-column" gap="sm" padding="md" width="380px" maxWidth="90vw" backgroundColor="background" background="plus" backgroundFade="bottom">
+        <Container layout="flex-column" gap="sm" padding="md" width="380px" maxWidth="90vw" backgroundColor="background">
             <Container layout="flex" align="center" justify="between" gap="sm" padding="none" width="100%">
-                <Typography size="sm" weight="semibold">Notifications</Typography>
+                <Typography as="h2" size="md" weight="semibold" font="secondary">Notifications</Typography>
                 <Container layout="flex" gap="xs" padding="none" wrap={false}>
-                    <Button size="xs" color="secondary" disabled={unread === 0} onClick={() => act(appService.markNotificationsRead())}>
-                        <Icon name="FiCheck" size="xs" />Mark all read
+                    <Button size="sm" disabled={unread === 0} onClick={() => act(appService.markNotificationsRead())}>
+                        <Icon name="FiCheck" />Mark all read
                     </Button>
-                    <Button size="xs" color="error" disabled={notices.length === 0} onClick={() => act(appService.clearNotifications())}>
-                        <Icon name="FiTrash2" size="xs" />Delete all
+                    <Button size="sm" color="error" disabled={notices.length === 0} onClick={() => act(appService.clearNotifications())}>
+                        <Icon name="FiTrash2" />Delete all
                     </Button>
                 </Container>
             </Container>
-            {notices.length === 0 && <Typography size="xs" color="muted">Nothing here. Notices you miss while you are away are kept for 30 days.</Typography>}
+            {notices.length === 0 && <Typography size="xxs" color="muted">Nothing here. Notices you miss while you are away are kept for 30 days.</Typography>}
             <Container layout="flex-column" gap="xs" padding="none" width="100%" maxHeight="50vh" overflow="auto" wrap={false}>
                 {notices.map((notice) => {
                     const [icon, color] = LEVEL_ICONS[notice.level] || LEVEL_ICONS.info;
@@ -111,6 +122,11 @@ export const NotificationsCard = ({ subscribe = null }) => {
                                 <Typography size="xs">{notice.message}</Typography>
                                 <Typography size="xxs" color="muted">{new Date(notice.createdAt).toLocaleString()}{notice.read ? '' : ' · not read'}</Typography>
                             </Container>
+                            {whereOf(notice) && (
+                                <Button size="xxs" variant="ghost" title="Open what this is about" aria-label={`Open: ${notice.message}`} onClick={() => { if (!notice.read) act(appService.markNotificationsRead(notice.id)); navigate(whereOf(notice)); }}>
+                                    <Icon name="FiArrowRight" />Open
+                                </Button>
+                            )}
                             {!notice.read && (
                                 <Button size="xxs" variant="ghost" title="Mark as read" aria-label="Mark as read" onClick={() => act(appService.markNotificationsRead(notice.id))}>
                                     <Icon name="FiCheck" />
@@ -127,17 +143,17 @@ export const NotificationsCard = ({ subscribe = null }) => {
     );
 
     return (
-        <Card layout="flex-column" gap="xs" padding="md" width="100%" minWidth="0" background="plus" backgroundFade="left" genie={{ content: details, trigger: 'click', padding: 'none', backgroundColor: 'background' }} role="button" tabIndex={0} aria-label="Notifications">
+        <Card layout="flex-column" gap="xs" padding="md" width="100%" minWidth="0" genie={{ content: details, trigger: 'click', padding: 'none', backgroundColor: 'background' }} role="button" tabIndex={0} aria-label="Notifications">
             <Container layout="flex" justify="between" align="center" gap="sm" padding="none" width="100%" wrap={false}>
                 <Container layout="flex" align="center" gap="xs" padding="none" wrap={false}>
-                    <Icon name="FiBell" size="xs" color="primary" />
+                    <Icon name="FiBell" size="xs" />
                     <Typography as="h2" size="sm" weight="semibold">Notifications</Typography>
                     {unread > 0 && <Badge size="xs" color="primary">{unread} new</Badge>}
                 </Container>
                 <Typography size="xxs" color="muted">{notices.length > 0 ? `${notices.length} kept · open to manage` : ''}</Typography>
             </Container>
-            {list === null && <Typography size="xs" color="muted">Loading…</Typography>}
-            {list !== null && notices.length === 0 && <Typography size="xs" color="muted">Nothing new. Notices you miss while you are away are kept here.</Typography>}
+            {list === null && <Typography size="xxs" color="muted">Loading…</Typography>}
+            {list !== null && notices.length === 0 && <Typography size="xxs" color="muted">Nothing new. Notices you miss while you are away are kept here.</Typography>}
             {notices.slice(0, 3).map((notice) => {
                 const [icon, color] = LEVEL_ICONS[notice.level] || LEVEL_ICONS.info;
                 return (
@@ -161,6 +177,7 @@ export const NotificationsCard = ({ subscribe = null }) => {
 export const NotificationsMenu = () => {
     const { user } = useAuth();
     const { notifications: showing = [], clearAllNotifications } = useNotification();
+    const navigate = useNavigate();
     const [list, setList] = useState(null);
     const [unread, setUnread] = useState(0);
     const userId = user?.id || user?._id;
@@ -187,15 +204,15 @@ export const NotificationsMenu = () => {
         <Container layout="flex-column" gap="xs" width="100%">
             <Container layout="flex" justify="between" align="center" gap="sm" padding="none" width="100%" wrap={false}>
                 <Container layout="flex" align="center" gap="xs" padding="none" wrap={false}>
-                    <Typography as="p" size="xs" weight="medium">NOTIFICATIONS</Typography>
+                    <Typography as="p" size="xxs" color="muted">Notifications</Typography>
                     {unread > 0 && <Badge size="xs" color="primary">{unread} new</Badge>}
                 </Container>
                 <Container layout="flex" gap="xs" padding="none" wrap={false}>
-                    <Button size="xs" variant="ghost" disabled={unread === 0} onClick={() => act(appService.markNotificationsRead())}>
-                        <Icon name="FiCheck" size="xs" />Mark read
+                    <Button size="xxs" variant="ghost" disabled={unread === 0} onClick={() => act(appService.markNotificationsRead())}>
+                        <Icon name="FiCheck" />Mark read
                     </Button>
-                    <Button size="xs" variant="ghost" color="error" disabled={notices.length === 0 && showing.length === 0} onClick={() => { clearAllNotifications(); act(appService.clearNotifications()); }}>
-                        <Icon name="FiTrash2" size="xs" />Clear all
+                    <Button size="xxs" variant="ghost" color="error" disabled={notices.length === 0 && showing.length === 0} onClick={() => { clearAllNotifications(); act(appService.clearNotifications()); }}>
+                        <Icon name="FiTrash2" />Clear all
                     </Button>
                 </Container>
             </Container>
@@ -207,13 +224,22 @@ export const NotificationsMenu = () => {
                         <Container padding="none" flexFill minWidth="0">
                             <Typography size="xs" weight={notice.read ? 'normal' : 'semibold'} truncate>{notice.message}</Typography>
                         </Container>
+                        {whereOf(notice) && (
+                            <Button size="xxs" variant="ghost" title="Open what this is about" aria-label={`Open: ${notice.message}`} onClick={() => { if (!notice.read) act(appService.markNotificationsRead(notice.id)); navigate(whereOf(notice)); }}>
+                                <Icon name="FiArrowRight" />Open
+                            </Button>
+                        )}
                         <Button size="xxs" variant="ghost" color="error" title="Clear" aria-label="Clear" onClick={() => act(appService.clearNotifications(notice.id))}>
                             <Icon name="FiX" />
                         </Button>
                     </Container>
                 );
             })}
-            {notices.length > 3 && <Typography size="xxs" color="muted">{notices.length - 3} more on the dashboard</Typography>}
+            {notices.length > 3 && (
+                <Button size="xs" variant="ghost" align="start" width="100%" title="See every notification on the dashboard" onClick={() => navigate('/dashboard')}>
+                    {notices.length - 3} more on the dashboard<Icon name="FiArrowRight" />
+                </Button>
+            )}
         </Container>
     );
 };

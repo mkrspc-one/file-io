@@ -11,7 +11,7 @@ import SignupPage from './pages/SignupPage';
 import LegalPage from './pages/LegalPage';
 import ForgotPasswordPage, { ResetPasswordPage, VerifyEmailPage } from './pages/ForgotPasswordPage';
 import DashboardPage from './pages/DashboardPage';
-import FilesPage from './pages/FilesPage';
+import FilesPage, { OpenedFiles } from './pages/FilesPage';
 import GroupDetailPage from './pages/GroupDetailPage';
 import SettingsPage from './pages/SettingsPage';
 import AdminPage from './pages/AdminPage';
@@ -72,6 +72,8 @@ function AppRouter() {
             <FilesPage />
           </RouteAccessControl>
         } />
+        {/* The files on this computer, in the desktop app or a browser that can open folders; no account needed */}
+        <Route path="/computer/*" element={<FilesPage />} />
         <Route path="/groups/:groupId" element={
           <RouteAccessControl path="/groups/:groupId">
             <GroupDetailPage />
@@ -98,6 +100,9 @@ function AppRouter() {
         <Route path="/components" element={<Navigate to="/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+
+      {/* A file opened with the desktop app from File Explorer or Finder */}
+      <OpenedFiles />
 
       {/* Global Navigation FAB */}
       <Navigation

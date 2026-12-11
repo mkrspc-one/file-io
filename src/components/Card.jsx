@@ -2,7 +2,7 @@ import React, { forwardRef, useMemo, useRef } from 'react';
 import { ThemeProvider, useTheme } from '@contexts/ThemeContext';
 import { useGeniePortal } from './Genie';
 import { BackgroundEffect, getBackgroundClass, STATUS_COLORS } from './Page';
-import { useReveal } from './Container';
+import { useResizable, useReveal } from './Container';
 
 /**
  * Card - Themed card component for content containers
@@ -18,10 +18,12 @@ export const Card = forwardRef(({
     columns = 1, // 1-6 for grid layouts, or 'auto', 'auto-sm', 'auto-lg'
     gap = 'lg', // 'none', 'xs', 'sm', 'md', 'lg', 'xl'
     padding = 'lg', // 'none', 'xs', 'sm', 'md', 'lg', 'xl'
-    hover = true, // true, false - enable/disable hover effects
+    hover = null, // true, false - the pointer effect; left out, a card with an onClick has it and any other does not
     bordered = true, // false removes the outline, for a card that is only a filled surface
+    resizable = false, // true or 'both', 'horizontal', 'vertical': its borders can be dragged; the parts beside it follow the parent's layout
+    onResize = null, // Called with the new size after a drag ({ width, height, span }), or null when it is given back
     borderColor = null, // Outline color: null (theme default), 'primary', 'secondary', 'tertiary'
-    shadow = true, // false removes the drop shadow, for a flat card
+    shadow = false, // true lifts the card off the page with a soft shadow; a card is flat without it
     borderStrength = 'normal', // 'normal', 'soft' - soft fades the outline so it is less prominent
     borderStyle = 'solid', // Outline style: 'solid', 'dashed', 'dotted'
     radius = null, // Corner rounding: null (theme default), 'sm', 'md', 'lg', 'xl'
@@ -55,7 +57,7 @@ export const Card = forwardRef(({
     effectIntensity = null, // The effect's own strength (null takes the background's)
     effectSpeed = 'normal', // 'slow', 'normal', 'fast'
     effectSize = null, // 'sm', 'md', 'lg': the size of what the effect draws
-    effectFade = null, // where the effect thins out, as backgroundFade
+    effectFade = null, // 'none', 'radial', 'radial-inverse', 'top', 'bottom', 'left', 'right', 'center': where the effect thins out
     effectMotion = null, // 'none' draws one still frame
     // Genie integration props
     genie = null, // Genie content to show
@@ -176,6 +178,7 @@ export const Card = forwardRef(({
     // Genie integration using simplified portal hook
     const cardRef = ref || useRef(null);
     const {revealClass, revealProps} = useReveal(cardRef, reveal, revealDelay);
+    const {resizeStyle, resizeHandles, resizeClass, resizeAxes} = useResizable(resizable, cardRef, onResize);
     const {triggerProps, GeniePortal} = useGeniePortal(
         genieConfig,
         cardRef,
@@ -259,11 +262,11 @@ export const Card = forwardRef(({
         return '';
     };
 
-    const hoverClass = hover ? 'themed-card-hover' : '';
+    const hoverClass = (hover ?? Boolean(props.onClick)) ? 'themed-card-hover' : '';
     const borderClass = [
         bordered ? '' : 'card-borderless',
         bordered && ['primary', 'secondary', 'tertiary'].includes(borderColor) ? `card-border-${borderColor}` : '',
-        shadow ? '' : 'card-flat',
+        shadow ? 'card-raised' : 'card-flat',
         bordered && borderStrength === 'soft' ? 'card-border-soft' : '',
         bordered && ['dashed', 'dotted'].includes(borderStyle) ? `card-border-${borderStyle}` : '',
         ['sm', 'md', 'lg', 'xl'].includes(radius) ? `card-radius-${radius}` : ''
@@ -302,16 +305,18 @@ export const Card = forwardRef(({
             ref={cardRef}
             {...domProps}
             {...triggerProps}
-            className={`card themed-card ${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()} ${getWrapClass()} ${getMarginClass()} ${hoverClass} ${borderClass} ${flexFillClass} ${spanClass} ${getJustifySelfClass()} ${genie ? 'genie-trigger' : ''} ${backgroundClass} ${revealClass} theme-${cardTheme} ${className}`}
+            className={`card themed-card ${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()} ${getWrapClass()} ${getMarginClass()} ${hoverClass} ${borderClass} ${flexFillClass} ${spanClass} ${getJustifySelfClass()} ${genie ? 'genie-trigger' : ''} ${backgroundClass} ${resizeClass} ${revealClass} theme-${cardTheme} ${className}`}
             {...revealProps}
             data-theme={cardTheme}
             data-theme-source={theme ? 'local' : 'inherited'}
+            data-resizable={resizeAxes || undefined}
 
-            style={{...getBackgroundStyle(), ...getCustomStyle(), ...domProps.style}}
+            style={{...getBackgroundStyle(), ...getCustomStyle(), ...domProps.style, ...resizeStyle}}
 
         >
             {children}
             <BackgroundEffect effect={effect} tone={effectTone} intensity={effectIntensity} speed={effectSpeed} size={effectSize} fade={effectFade} motion={effectMotion} />
+            {resizeHandles}
 
             {/* Genie Integration */}
             {GeniePortal}

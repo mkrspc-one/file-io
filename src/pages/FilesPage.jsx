@@ -3,7 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useNotification } from '../contexts/NotificationContext';
 import { useAuth } from '../contexts/AuthContext';
 import fileService from '../client/file.client';
-import FileCard, { getFileIcon } from '../components/FileCard';
+import localFiles from '../client/local.client';
+import { useDesktopDownloads } from '../client/app.client';
+import FileCard, { getFileIcon, DRAG_TYPE } from '../components/FileCard';
 import FileListRow from '../components/FileListRow';
 import Flow, { parseFlow } from '../components/Flow';
 import {
@@ -914,7 +916,7 @@ export const DirectoryPicker = ({ fileTree, writableOnly, selectedPath, onSelect
   );
 };
 
-const FileBrowser = ({ fileTree, currentPath, onPathSelect, getNodeGenie }) => {
+const FileBrowser = ({ fileTree, currentPath, onPathSelect, getNodeGenie, onDropInto, canDropInto }) => {
   const [expandedNodes, setExpandedNodes] = useState(new Set([currentPath, '/']));
   const tree = useMemo(() => buildFullTree(fileTree || {}), [fileTree]);
   const nodeMap = useMemo(() => flattenNodes(tree), [tree]);
@@ -928,6 +930,8 @@ const FileBrowser = ({ fileTree, currentPath, onPathSelect, getNodeGenie }) => {
       expandedNodes={Array.from(expandedNodes)}
       onNodeExpand={(id, expanded) => setExpandedNodes(prev => { const s = new Set(prev); expanded ? s.add(id) : s.delete(id); return s; })}
       getNodeGenie={getNodeGenie}
+      onDropInto={onDropInto}
+      canDropInto={canDropInto}
       showIcons size="sm" searchable searchPlaceholder="Filter files..." width="100%"
     />
   );
@@ -2370,8 +2374,27 @@ const pathFromUrl = (pathname) => {
 };
 const needsEndSlash = (pathname) => !pathname.endsWith('/') && (pathname.split('/').pop() || '').includes('.');
 
+// Where the listing is: My Drive in the cloud, or the files on this computer. Shown where a browser can open local files.
+const PlaceSwitch = ({ place, userRoot }) => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  if (!localFiles.mode() && place === 'cloud') return null;
+  return (
+    <Container layout="flex" padding="none">
+      <ButtonGroup selectable={false} justify="start">
+        <Button size="xs" variant={place === 'cloud' ? 'primary' : 'ghost'} onClick={() => navigate(user ? '/files' + userRoot : '/login', user ? undefined : { state: { from: '/files' } })} title={user ? 'My Drive, in the cloud' : 'Sign in for My Drive'}>
+          <Icon name="FiCloud" size="xs" /> My Drive
+        </Button>
+        <Button size="xs" variant={place === 'local' ? 'primary' : 'ghost'} onClick={() => navigate('/computer')} title="The files on this computer">
+          <Icon name="FiMonitor" size="xs" /> This computer
+        </Button>
+      </ButtonGroup>
+    </Container>
+  );
+};
+
 const DriveView = ({ onRefresh, userRoot, fileTree }) => {
-  const { error: showError, confirm } = useNotification();
+  const { error: showError, success: showSuccess, confirm } = useNotification();
   const withConflictPrompt = useConflictPrompt();
   const driveNavigate = useNavigate();
   const driveLocation = useLocation();
@@ -2554,12 +2577,41 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
 
   const allIds = useMemo(() => files.map(f => f._id).filter(Boolean), [files]);
 
+  // Files from this computer (dragged from This computer, File Explorer or Finder) dropped here are uploaded.
+  const [dropping, setDropping] = useState(false);
+  const [uploading, setUploading] = useState(null);
+  const uploadDrop = (event, folder) => {
+    setDropping(false);
+    const carried = readDrag(event);
+    if (carried?.from === 'cloud') return;
+    const waiting = carried?.from === 'local' ? localFilesOf(carried.paths) : event.dataTransfer.files?.length ? droppedFiles(event.dataTransfer) : null;
+    if (!waiting) return;
+    setUploading(0);
+    (async () => {
+      try {
+        const { count, failed } = await uploadToCloud(await waiting, folder, setUploading);
+        if (failed.length) showError(`${failed.length} file(s) could not be uploaded. The first: "${failed[0].fileName}", ${failed[0].error}`);
+        if (count) showSuccess(`Uploaded ${count} file(s)`);
+      } catch (err) {
+        showError(`Could not upload: ${err.response?.data?.message || err.message}`);
+      } finally {
+        setUploading(null);
+        refreshContents();
+      }
+    })();
+  };
+  const cardDrag = (file) => ({
+    dragData: { from: 'cloud', items: [{ filePath: file.filePath, fileName: file.fileName, type: file.type }] },
+    onDropInto: (event, folder) => uploadDrop(event, folder.filePath),
+  });
+
   return (
     <Container layout="flex-column" width="100%" height="100vh" gap="none" style={{ padding: '5vmin' }}>
       {/* Breadcrumb bar */}
       <Card padding="sm" width="100%" backgroundColor="surface" style={{ borderBottom: '1px solid var(--border-color)', borderRadius: 0 }}>
         <Container layout="flex" align="center" gap="xs" wrap>
-          {breadcrumb.map((crumb, i) => (
+          <PlaceSwitch place="cloud" userRoot={userRoot} />
+          {breadcrumb.map((crumb, i) => (localFiles.mode() && i === 0 ? null : (
             <React.Fragment key={crumb.path}>
               {i > 0 && <Icon name="FiChevronRight" size="xs" color="secondary" />}
               <Button
@@ -2572,7 +2624,7 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
                 <span style={CRUMB_LABEL}>{crumb.name}</span>
               </Button>
             </React.Fragment>
-          ))}
+          )))}
         </Container>
       </Card>
 
@@ -2626,6 +2678,13 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
           </Container>
         )}
 
+        {uploading !== null && (
+          <Container layout="flex" align="center" gap="xs" width="160px">
+            <Typography size="xs">Uploading</Typography>
+            <ProgressBar value={uploading} size="sm" />
+          </Container>
+        )}
+
         {selectionMode && selectedFiles.length > 0 && (
           <Container layout="flex" align="center">
             <ButtonGroup spaced selectable={false} justify="start" align="center">
@@ -2642,7 +2701,13 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
       </Container>
 
       {/* File listing */}
-      <Container flexFill overflow="auto" padding="md" width="100%" height="100%">
+      <Container
+        flexFill overflow="auto" padding="md" width="100%" height="100%"
+        className={dropping ? 'file-drop-target' : undefined}
+        onDragOver={(event) => { if (!isDragIn(event)) return; event.preventDefault(); setDropping(true); }}
+        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropping(false); }}
+        onDrop={(event) => { event.preventDefault(); uploadDrop(event, folderPath); }}
+      >
         {isLoading ? (
           <Container layout="flex" align="center" justify="center" padding="xl" width="100%" height="100%">
             <LoadingText />
@@ -2663,6 +2728,7 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
               <FileCard
                 key={file._id || file.filePath}
                 file={file}
+                {...cardDrag(file)}
                 selected={selectedFiles.includes(file._id)}
                 onSelect={selectFile}
                 selectionMode={selectionMode}
@@ -2704,6 +2770,7 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
               <FileListRow
                 key={file._id || file.filePath}
                 file={file}
+                {...cardDrag(file)}
                 selected={selectedFiles.includes(file._id)}
                 onSelect={selectFile}
                 selectionMode={selectionMode}
@@ -2720,6 +2787,698 @@ const DriveView = ({ onRefresh, userRoot, fileTree }) => {
       </Container>
     </Container>
   );
+};
+
+// ─── This computer ───────────────────────────────────────────────────────────
+// The files on this computer, opened in place with the same viewers and editors as cloud files and saved back to the
+// same file. Nothing of them reaches the server unless the person uploads it (a menu action or a drag onto the cloud).
+
+const LOCAL_TEXT = /\.(txt|text|md|mdx|markdown|json|jsonc|js|jsx|mjs|cjs|ts|tsx|css|scss|sass|less|html?|xml|ya?ml|toml|ini|cfg|conf|log|csv|tsv|py|java|kt|swift|c|cc|cpp|h|hpp|cs|go|rs|rb|php|lua|pl|r|sh|bash|zsh|ps1|bat|cmd|sql|graphql|flow|vue|svelte|tex|rst|gitignore|env|mtl|srt|vtt)$/i;
+const LOCAL_ROOT_ICONS = { home: 'FiHome', Desktop: 'FiMonitor', Documents: 'FiFileText', Downloads: 'FiDownload', Pictures: 'FiImage', Music: 'FiMusic', Videos: 'FiFilm', drive: 'FiHardDrive', folder: 'FiFolder' };
+
+const localMeta = (entry) => {
+  const name = entry.name;
+  const table = /\.(csv|tsv)$/i.test(name);
+  const text = /\.docx$/i.test(name) || LOCAL_TEXT.test(name);
+  return {
+    _id: entry.path,
+    filePath: entry.path,
+    fileName: name,
+    size: entry.size,
+    updatedAt: entry.modified,
+    createdAt: entry.created,
+    type: entry.dir ? 'directory' : text && (table || (entry.size || 0) <= LIVE_TEXT_BYTES) ? 'text' : 'binary',
+    hidden: entry.hidden,
+    canWrite: true,
+    local: true,
+  };
+};
+
+const numbered = (name, count) => {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? `${name.slice(0, dot)} (${count})${name.slice(dot)}` : `${name} (${count})`;
+};
+
+const readDrag = (event) => {
+  try { return JSON.parse(event.dataTransfer.getData(DRAG_TYPE) || 'null'); } catch { return null; }
+};
+const isDragIn = (event) => {
+  const types = Array.from(event.dataTransfer?.types || []);
+  return types.includes(DRAG_TYPE) || types.includes('Files');
+};
+
+// Files dragged in from File Explorer or Finder, folders walked, each file carrying its place under the drop.
+// The entries are taken at once, as the browser empties the drop after the handler returns.
+const droppedFiles = (dataTransfer) => {
+  const plain = Array.from(dataTransfer.files || []);
+  const entries = Array.from(dataTransfer.items || []).map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  return (async () => {
+    if (!entries.length) return plain;
+    const out = [];
+    const walk = async (entry, prefix) => {
+      if (entry.isFile) {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        if (prefix) Object.defineProperty(file, 'webkitRelativePath', { value: prefix + file.name });
+        out.push(file);
+        return;
+      }
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, prefix + entry.name + '/');
+      }
+    };
+    for (const entry of entries) await walk(entry, '');
+    return out;
+  })();
+};
+
+// Uploads files to a cloud folder in batches; a name already there is kept beside it under a new name.
+const uploadToCloud = async (files, cloudFolder, onProgress) => {
+  const batches = [];
+  let batch = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length && (batch.length >= UPLOAD_BATCH_FILES || bytes + file.size > UPLOAD_BATCH_BYTES)) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += file.size;
+  }
+  if (batch.length) batches.push(batch);
+  const total = files.reduce((sum, file) => sum + file.size, 0) || 1;
+  let sent = 0;
+  const failed = [];
+  for (const group of batches) {
+    const groupBytes = group.reduce((sum, file) => sum + file.size, 0);
+    const textImports = await buildDocxUploadImports(group);
+    const response = await fileService.uploadFiles(group, cloudFolder, (progress) => onProgress?.(Math.round(((sent + (groupBytes * progress) / 100) / total) * 100)), false, { textImports, onConflict: 'rename' });
+    failed.push(...(response.errors || []));
+    sent += groupBytes;
+  }
+  return { count: files.length - failed.length, failed };
+};
+
+// The local items given, read into files for the cloud, a folder's files keeping their places inside it.
+const localFilesOf = async (paths) => {
+  const files = [];
+  const walk = async (localPath, prefix) => {
+    const entry = await localFiles.stat(localPath);
+    if (entry.dir) {
+      for (const child of await localFiles.list(localPath)) await walk(child.path, prefix + entry.name + '/');
+      return;
+    }
+    const blob = await localFiles.readBlob(localPath);
+    const file = new File([blob], entry.name, { type: blob.type, lastModified: entry.modified ? Date.parse(entry.modified) : Date.now() });
+    if (prefix) Object.defineProperty(file, 'webkitRelativePath', { value: prefix + entry.name });
+    files.push(file);
+  };
+  for (const localPath of paths) await walk(localPath, '');
+  return files;
+};
+
+// Writes a blob into a local folder under its name, or under "name (2)" and on when that is taken.
+const writeBeside = async (folder, name, blob) => {
+  let result = await localFiles.writeBlob(localFiles.join(folder, name), blob, { overwrite: false });
+  for (let count = 2; result?.conflict; count += 1) result = await localFiles.writeBlob(localFiles.join(folder, numbered(name, count)), blob, { overwrite: false });
+  return result;
+};
+
+const folderIn = async (folder, name) => {
+  const made = await localFiles.mkdir(folder, name);
+  return made.path || localFiles.join(folder, name);
+};
+
+// Cloud files and folders saved into a folder on this computer.
+const downloadToLocal = async (items, localFolder) => {
+  let count = 0;
+  const one = async (item, folder) => {
+    if (item.type === 'directory') {
+      const inner = await folderIn(folder, item.fileName);
+      const listing = await fileService.getDirectoryContents(item.filePath);
+      for (const child of listing.contents || []) await one(child, inner);
+      return;
+    }
+    await writeBeside(folder, item.fileName, await fileService.downloadFile(item.filePath));
+    count += 1;
+  };
+  for (const item of items) await one(item, localFolder);
+  return count;
+};
+
+// Files dropped from File Explorer or Finder into a local folder: copied by path in the desktop app, otherwise written.
+const copyDroppedToLocal = async (files, localFolder) => {
+  const paths = files.map((file) => localFiles.pathOfDropped(file));
+  if (paths.length && paths.every(Boolean) && !files.some((file) => file.webkitRelativePath)) {
+    for (const localPath of paths) await localFiles.copy(localPath, localFolder, { onConflict: 'keepBoth' });
+    return files.length;
+  }
+  for (const file of files) {
+    let folder = localFolder;
+    for (const part of (file.webkitRelativePath || '').split('/').slice(0, -1)) folder = await folderIn(folder, part);
+    await writeBeside(folder, file.name, file);
+  }
+  return files.length;
+};
+
+// Runs a local rename, move or copy; when the name is taken, asks to keep both or replace, then runs it again.
+const useLocalConflict = () => {
+  const { addNotification, error: showError } = useNotification();
+  return useCallback(async (operation, { verb, onDone } = {}) => {
+    const attempt = async (onConflict) => {
+      try {
+        const result = await operation(onConflict);
+        if (!result?.conflict) return onDone?.(result);
+        addNotification({
+          type: 'warning',
+          title: 'Name already taken',
+          message: 'Something with that name is already there. Keep both, or replace it? A replaced item goes to the Recycle Bin or Trash.',
+          actions: conflictActions({ canReplace: true, onKeepBoth: () => attempt('keepBoth'), onReplace: () => attempt('replace'), cancelLabel: `Don't ${verb}` })
+        });
+      } catch (err) {
+        showError(`Could not ${verb}: ${err.message}`);
+      }
+      return null;
+    };
+    await attempt();
+  }, [addNotification, showError]);
+};
+
+// Drives, home folders and their folders, read as they are opened.
+const LocalTree = ({ selectedPath, foldersOnly = false, onSelect, onDropInto, canDropInto, getNodeGenie, roots: givenRoots = null }) => {
+  const [roots, setRoots] = useState(givenRoots || []);
+  const [children, setChildren] = useState({});
+  const [expanded, setExpanded] = useState(new Set());
+  useEffect(() => {
+    if (givenRoots) { setRoots(givenRoots); return; }
+    localFiles.roots().then(setRoots).catch(() => setRoots([]));
+  }, [givenRoots]);
+  const open = useCallback(async (localPath) => {
+    const entries = await localFiles.list(localPath).catch(() => []);
+    setChildren((known) => ({ ...known, [localPath]: entries.filter((entry) => !entry.hidden && (!foldersOnly || entry.dir)) }));
+  }, [foldersOnly]);
+  const data = useMemo(() => {
+    const build = (entries) => Object.fromEntries(entries.map((entry) => {
+      const meta = localMeta(entry);
+      const kids = children[entry.path];
+      return [entry.path, {
+        ...meta,
+        icon: entry.kind ? (LOCAL_ROOT_ICONS[entry.name] || LOCAL_ROOT_ICONS[entry.kind]) : getFileIcon(meta),
+        children: !entry.dir && !entry.kind ? undefined
+          : kids ? build([...kids].sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1)))
+            : { [entry.path + '\u0000']: { filePath: entry.path + '\u0000', fileName: '…', disabled: true } },
+      }];
+    }));
+    return build(roots.map((root) => ({ ...root, dir: true })));
+  }, [roots, children]);
+  return (
+    <TreeView
+      data={data}
+      onNodeSelect={(id, isSelected) => isSelected && !id.endsWith('\u0000') && onSelect?.(id)}
+      selectedNodes={selectedPath ? [selectedPath] : []}
+      expandedNodes={Array.from(expanded)}
+      onNodeExpand={(id, isExpanded) => {
+        setExpanded((known) => { const next = new Set(known); isExpanded ? next.add(id) : next.delete(id); return next; });
+        if (isExpanded && !children[id]) open(id);
+      }}
+      onDropInto={onDropInto}
+      canDropInto={canDropInto}
+      getNodeGenie={getNodeGenie}
+      showIcons size="sm" width="100%"
+    />
+  );
+};
+
+const LocalMoveOrCopyForm = ({ item, label, onSuccess, onBack }) => {
+  const parent = localFiles.parentOf(item.filePath);
+  const [destination, setDestination] = useState(parent);
+  return (
+    <Container layout="flex-column" padding="sm" gap="sm" width="320px">
+      <NodeActionBack onBack={onBack} title={`${label} "${item.fileName}"`} />
+      <Typography size="xs" color="secondary">Choose the folder:</Typography>
+      <Container maxHeight="280px" overflow="auto" padding="none" width="100%">
+        <LocalTree foldersOnly selectedPath={destination} onSelect={setDestination} />
+      </Container>
+      <Typography size="xs" truncate>→ {destination ? localFiles.join(destination, item.fileName) : ''}</Typography>
+      <ButtonGroup spaced selectable={false} justify="end">
+        <Button color="secondary" size="sm" onClick={onBack}>Cancel</Button>
+        <Button color="primary" size="sm" disabled={!destination || (label === 'Move' && destination === parent)} onClick={() => onSuccess(destination)}>{label}</Button>
+      </ButtonGroup>
+    </Container>
+  );
+};
+
+const LocalUploadForm = ({ item, fileTree, userRoot, onBack }) => {
+  const { success: showSuccess, error: showError } = useNotification();
+  const [destination, setDestination] = useState(userRoot);
+  const [progress, setProgress] = useState(null);
+  const send = async () => {
+    setProgress(0);
+    try {
+      const { count, failed } = await uploadToCloud(await localFilesOf([item.filePath]), destination, setProgress);
+      if (failed.length) showError(`${failed.length} file(s) could not be uploaded. The first: "${failed[0].fileName}", ${failed[0].error}`);
+      if (count) showSuccess(`Uploaded ${count} file(s) to ${destination}`);
+      onBack();
+    } catch (err) {
+      showError(`Could not upload: ${err.response?.data?.message || err.message}`);
+      setProgress(null);
+    }
+  };
+  return (
+    <Container layout="flex-column" padding="sm" gap="sm" width="320px">
+      <NodeActionBack onBack={onBack} title={`Upload "${item.fileName}"`} />
+      <Typography size="xs" color="secondary">A copy goes to My Drive; the file here stays as it is.</Typography>
+      <DirectoryPicker fileTree={fileTree} writableOnly selectedPath={destination} onSelect={(next) => setDestination(next || userRoot)} />
+      {progress !== null && <ProgressBar value={progress} size="sm" />}
+      <ButtonGroup spaced selectable={false} justify="end">
+        <Button color="secondary" size="sm" onClick={onBack}>Cancel</Button>
+        <Button color="primary" size="sm" disabled={progress !== null} onClick={send}>Upload</Button>
+      </ButtonGroup>
+    </Container>
+  );
+};
+
+// What the person sees before anything here is open: the desktop app asks once in its own dialog; Chrome and Edge open
+// folders the person picks; anywhere else it needs the desktop app.
+const LocalAccess = ({ mode, onAllowed }) => {
+  const { error: showError } = useNotification();
+  const downloads = useDesktopDownloads();
+  const { user } = useAuth();
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    try {
+      if (await localFiles.allow()) onAllowed();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      setAsking(false);
+    }
+  };
+  return (
+    <Container layout="flex" align="center" justify="center" width="100%" height="100%" padding="xl">
+      <Card layout="flex-column" align="center" gap="md" padding="lg" maxWidth="520px">
+        <PlaceSwitch place="local" userRoot={user?.username ? '/' + user.username : '/'} />
+        <Icon name="FiHardDrive" size="xl" color="primary" />
+        <Typography size="lg" weight="semibold">The files on this computer</Typography>
+        {mode === 'desktop' && (
+          <>
+            <Typography size="sm" align="center">Open, change, rename, move and delete the files on this computer here, as in File Explorer or Finder, with Filesystem One&apos;s own viewers and editors. Nothing is uploaded unless you choose to.</Typography>
+            <Button color="primary" size="sm" disabled={asking} onClick={ask}><Icon name="FiCheck" size="xs" /> Allow</Button>
+            <Typography size="xs" color="secondary" align="center">The app asks you once. You can withdraw it in Settings.</Typography>
+          </>
+        )}
+        {mode === 'browser' && (
+          <>
+            <Typography size="sm" align="center">Choose a folder to open its files here. Your browser asks whether Filesystem One may change them. Nothing is uploaded unless you choose to.</Typography>
+            <Button color="primary" size="sm" disabled={asking} onClick={ask}><Icon name="FiFolderPlus" size="xs" /> Choose a folder</Button>
+            <Typography size="xs" color="secondary" align="center">The desktop app opens the whole computer and deletes to the Recycle Bin or Trash.</Typography>
+          </>
+        )}
+        {!mode && <Typography size="sm" align="center">Opening the files on this computer needs the Filesystem One desktop app, or Chrome or Edge.</Typography>}
+        {mode !== 'desktop' && downloads.length > 0 && (
+          <ButtonGroup size="xs" spaced selectable={false} justify="center">
+            {downloads.map((download) => (
+              <Button key={download.id} size="xs" color="secondary" onClick={download.open}><Icon name={download.icon} size="xs" /> {download.label}</Button>
+            ))}
+          </ButtonGroup>
+        )}
+      </Card>
+    </Container>
+  );
+};
+
+// A folder on this computer, or with no folder its drives and home folders, shown as My Drive is.
+const LocalView = ({ localPath, access, onAccessChange, fileTree, userRoot }) => {
+  const navigate = useNavigate();
+  const { success: showSuccess, error: showError } = useNotification();
+  const withConflict = useLocalConflict();
+  const [entries, setEntries] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [problem, setProblem] = useState(null);
+  const [viewMode, setViewMode] = useState('grid');
+  const [sortKey, setSortKey] = useState('name-asc');
+  const [search, setSearch] = useState('');
+  const [showHidden, setShowHidden] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [dropping, setDropping] = useState(false);
+  const [busy, setBusy] = useState(null);
+
+  const openPath = useCallback((target) => navigate(target ? localFiles.toUrl(target) + (/\.[^\\/]+$/.test(target) ? '/' : '') : '/computer'), [navigate]);
+
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!access?.allowed) { setIsLoading(false); return; }
+    if (!silent) setIsLoading(true);
+    try {
+      const listed = localPath ? await localFiles.list(localPath) : (await localFiles.roots()).map((root) => ({ ...root, dir: true }));
+      setEntries(listed);
+      setProblem(null);
+    } catch (err) {
+      setEntries([]);
+      setProblem(err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [localPath, access?.allowed]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => (localPath && access?.allowed ? localFiles.watch(localPath, () => load({ silent: true })) : undefined), [localPath, access?.allowed, load]);
+
+  const breadcrumb = useMemo(() => {
+    const crumbs = [];
+    for (let at = localPath; at; at = localFiles.parentOf(at)) crumbs.unshift({ name: localFiles.nameOf(at), path: at });
+    return [{ name: 'This computer', path: null }, ...crumbs];
+  }, [localPath]);
+
+  const files = useMemo(() => {
+    let shown = entries.map((entry) => ({ ...localMeta(entry), kind: entry.kind }));
+    if (!showHidden) shown = shown.filter((file) => !file.hidden);
+    if (search.trim()) shown = shown.filter((file) => file.fileName.toLowerCase().includes(search.toLowerCase()));
+    return localPath ? sortFiles(shown, sortKey) : shown;
+  }, [entries, showHidden, search, sortKey, localPath]);
+
+  const run = async (label, work) => {
+    setBusy(label);
+    try { return await work(); } catch (err) { showError(err.response?.data?.message || err.message); return null; } finally { setBusy(null); load({ silent: true }); }
+  };
+
+  const handleRename = (file, name) => withConflict((onConflict) => localFiles.rename(file.filePath, name, { onConflict }), { verb: 'rename', onDone: () => load({ silent: true }) });
+  const handleDelete = (file) => run('Deleting', async () => {
+    await localFiles.trash(file.filePath);
+    showSuccess(`"${file.fileName}" went to the ${access.platform === 'darwin' ? 'Trash' : 'Recycle Bin'}`);
+  });
+  const renderMoveForm = ({ file, onBack }) => (
+    <LocalMoveOrCopyForm item={file} label="Move" onBack={onBack} onSuccess={(destination) => { onBack(); withConflict((onConflict) => localFiles.move(file.filePath, destination, { onConflict }), { verb: 'move', onDone: () => load({ silent: true }) }); }} />
+  );
+  const renderCopyForm = ({ file, onBack }) => (
+    <LocalMoveOrCopyForm item={file} label="Copy" onBack={onBack} onSuccess={(destination) => { onBack(); withConflict((onConflict) => localFiles.copy(file.filePath, destination, { onConflict }), { verb: 'copy', onDone: () => load({ silent: true }) }); }} />
+  );
+  const { user } = useAuth();
+  const renderUploadForm = user ? ({ file, onBack }) => <LocalUploadForm item={file} fileTree={fileTree} userRoot={userRoot} onBack={onBack} /> : null;
+  const signInToUpload = { icon: 'FiLogIn', label: 'Sign in to upload', onClick: () => navigate('/login', { state: { from: window.location.pathname } }) };
+  const extraActions = localFiles.canUseSystem() ? [
+    { icon: 'FiExternalLink', label: 'Open with the system', onClick: (file) => localFiles.openWithSystem(file.filePath).catch((err) => showError(err.message)) },
+    { icon: 'FiFolder', label: access?.platform === 'darwin' ? 'Show in Finder' : 'Show in File Explorer', onClick: (file) => localFiles.reveal(file.filePath).catch((err) => showError(err.message)) },
+  ] : [];
+
+  const create = (kind) => run(kind === 'folder' ? 'Making the folder' : 'Making the file', async () => {
+    const name = newName.trim();
+    if (!name) return;
+    const made = kind === 'folder' ? await localFiles.mkdir(localPath, name) : await localFiles.writeText(localFiles.join(localPath, name), '', { overwrite: false });
+    if (made?.conflict) throw new Error(`"${name}" is already here.`);
+    setNewName('');
+    if (kind === 'file') openPath(made.path || localFiles.join(localPath, name));
+  });
+
+  // A drop into this folder (or onto a folder in it): cloud items are saved here, local items moved, and files from
+  // File Explorer or Finder copied.
+  const dropInto = (event, folderPath) => {
+    setDropping(false);
+    const carried = readDrag(event);
+    const target = folderPath || localPath;
+    if (!target) return;
+    if (carried?.from === 'cloud') {
+      run('Saving to this computer', async () => showSuccess(`Saved ${await downloadToLocal(carried.items, target)} file(s) to this computer`));
+    } else if (carried?.from === 'local') {
+      carried.paths.filter((one) => one !== target && localFiles.parentOf(one) !== target).forEach((one) => withConflict((onConflict) => localFiles.move(one, target, { onConflict }), { verb: 'move', onDone: () => load({ silent: true }) }));
+    } else if (event.dataTransfer.files?.length) {
+      const waiting = droppedFiles(event.dataTransfer);
+      run('Copying', async () => showSuccess(`Copied ${await copyDroppedToLocal(await waiting, target)} item(s) here`));
+    }
+  };
+
+  if (!access) return <Container layout="flex" align="center" justify="center" width="100%" height="100vh"><LoadingText /></Container>;
+  if (!access.allowed) return <LocalAccess mode={access.mode} onAllowed={onAccessChange} />;
+
+  const allowAgain = async () => {
+    if (await localFiles.allowAgain(localPath || '')) load();
+  };
+
+  return (
+    <Container layout="flex-column" width="100%" height="100vh" gap="none" style={{ padding: '5vmin' }}>
+      <Card padding="sm" width="100%" backgroundColor="surface" style={{ borderBottom: '1px solid var(--border-color)', borderRadius: 0 }}>
+        <Container layout="flex" align="center" gap="xs" wrap>
+          <PlaceSwitch place="local" userRoot={userRoot} />
+          {breadcrumb.slice(1).map((crumb, i) => (
+            <React.Fragment key={crumb.path}>
+              <Icon name="FiChevronRight" size="xs" color="secondary" />
+              <Button size="xs" variant={i === breadcrumb.length - 2 ? 'primary' : 'ghost'} onClick={() => openPath(crumb.path)} title={crumb.path}>
+                <span style={CRUMB_LABEL}>{crumb.name}</span>
+              </Button>
+            </React.Fragment>
+          ))}
+        </Container>
+      </Card>
+
+      <Container layout="flex" justify="between" width="100%" align="center" gap="sm" padding="sm" style={{ borderBottom: '1px solid var(--border-color)' }}>
+        <Input placeholder="Search this folder..." value={search} onChange={(e) => setSearch(e.target.value)} size="sm" />
+        {localPath && <Select options={SORT_OPTIONS} value={sortKey} onChange={setSortKey} size="sm" />}
+        {localPath && <Switch size="sm" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} label="Hidden" />}
+        {busy && <Container layout="flex" align="center" gap="xs"><CircularProgress size="xs" /><Typography size="xs">{busy}…</Typography></Container>}
+        <Container flexFill />
+        {localPath && (
+          <Button size="sm" variant="ghost" title="New folder or file" genie={{
+            trigger: 'click',
+            content: (
+              <Container layout="flex-column" gap="sm" padding="sm" width="260px">
+                <Input size="sm" label="Name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New folder or notes.md" autoFocus width="100%" />
+                <ButtonGroup spaced selectable={false} justify="end">
+                  <Button size="xs" color="secondary" disabled={!newName.trim()} onClick={() => create('file')}><Icon name="FiFilePlus" size="xs" /> File</Button>
+                  <Button size="xs" color="primary" disabled={!newName.trim()} onClick={() => create('folder')}><Icon name="FiFolderPlus" size="xs" /> Folder</Button>
+                </ButtonGroup>
+              </Container>
+            )
+          }}>
+            <Icon name="FiPlus" size="xs" />
+          </Button>
+        )}
+        {localPath && localFiles.canUseSystem() && (
+          <Button size="sm" variant="ghost" onClick={() => localFiles.openWithSystem(localPath).catch((err) => showError(err.message))} title={access.platform === 'darwin' ? 'Open in Finder' : 'Open in File Explorer'}>
+            <Icon name="FiExternalLink" size="xs" />
+          </Button>
+        )}
+        {!localPath && access.mode === 'browser' && (
+          <Button size="sm" variant="ghost" onClick={async () => { if (await localFiles.pickFolder()) onAccessChange(); }} title="Choose another folder">
+            <Icon name="FiFolderPlus" size="xs" /> Choose a folder
+          </Button>
+        )}
+        <Container layout="flex">
+          <ButtonGroup spaced selectable={false} justify="start">
+            <Button size="sm" variant={viewMode === 'grid' ? 'primary' : 'ghost'} onClick={() => setViewMode('grid')} title="Grid view"><Icon name="FiGrid" size="xs" /></Button>
+            <Button size="sm" variant={viewMode === 'list' ? 'primary' : 'ghost'} onClick={() => setViewMode('list')} title="List view"><Icon name="FiList" size="xs" /></Button>
+          </ButtonGroup>
+        </Container>
+      </Container>
+
+      <Container
+        flexFill overflow="auto" padding="md" width="100%" height="100%"
+        className={dropping ? 'file-drop-target' : undefined}
+        onDragOver={localPath ? (event) => { if (!isDragIn(event)) return; event.preventDefault(); setDropping(true); } : undefined}
+        onDragLeave={localPath ? (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropping(false); } : undefined}
+        onDrop={localPath ? (event) => { event.preventDefault(); dropInto(event, null); } : undefined}
+      >
+        {isLoading ? (
+          <Container layout="flex" align="center" justify="center" padding="xl" width="100%" height="100%"><LoadingText /></Container>
+        ) : problem ? (
+          <Container layout="flex-column" align="center" justify="center" gap="md" padding="xl" width="100%" height="100%">
+            <Icon name="FiAlertCircle" size="xl" color="warning" />
+            <Typography size="sm">{problem.message}</Typography>
+            {problem.notAllowed && access.mode === 'browser' && <Button size="sm" color="primary" onClick={allowAgain}>Allow again</Button>}
+          </Container>
+        ) : files.length === 0 ? (
+          <Container layout="flex-column" align="center" justify="center" gap="md" padding="xl" width="100%" height="100%">
+            <Icon name="FiFolder" size="xl" color="secondary" />
+            <Typography size="md" color="secondary">{search ? 'Nothing here matches' : 'This folder is empty'}</Typography>
+            <Typography size="sm" color="secondary">Drop files here from My Drive, File Explorer or Finder</Typography>
+          </Container>
+        ) : (() => {
+          const rowProps = (file) => file.kind ? {
+            file: { ...file, type: 'directory', icon: LOCAL_ROOT_ICONS[file.fileName] || LOCAL_ROOT_ICONS[file.kind] },
+            onOpen: () => (file.allowed === false ? localFiles.allowAgain(file.filePath).then((ok) => ok && openPath(file.filePath)) : openPath(file.filePath)),
+            ...(access.mode === 'browser' && { extraActions: [{ icon: 'FiX', label: 'Forget this folder', onClick: () => localFiles.forgetFolder(file.filePath).then(onAccessChange) }] }),
+            onDropInto: (event) => dropInto(event, file.filePath),
+          } : {
+            file,
+            onOpen: () => openPath(file.filePath),
+            onRename: handleRename,
+            onDelete: localFiles.canTrash() ? handleDelete : null,
+            deleteNote: `It goes to the ${access.platform === 'darwin' ? 'Trash' : 'Recycle Bin'}.`,
+            renderMoveForm,
+            renderCopyForm,
+            renderShareForm: renderUploadForm,
+            shareLabel: 'Upload to My Drive',
+            shareIcon: 'FiUploadCloud',
+            extraActions: user ? extraActions : [...extraActions, signInToUpload],
+            dragData: { from: 'local', paths: [file.filePath] },
+            onDropInto: (event) => dropInto(event, file.filePath),
+          };
+          return viewMode === 'grid' || !localPath ? (
+            <Container layout="flex" gap="md" width="100%">
+              {files.map((file) => <FileCard key={file.filePath} {...rowProps(file)} />)}
+            </Container>
+          ) : (
+            <div style={{ display: 'table', width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+              <div style={{ display: 'table-row', borderBottom: '2px solid var(--border-color)' }}>
+                <div style={{ display: 'table-cell', padding: '8px 12px' }}><Typography size="xs" weight="semibold" color="secondary">Name</Typography></div>
+                <div style={{ display: 'table-cell', padding: '8px 12px', width: '120px' }}><Typography size="xs" weight="semibold" color="secondary">Modified</Typography></div>
+                <div style={{ display: 'table-cell', padding: '8px 12px', width: '80px', textAlign: 'right' }}><Typography size="xs" weight="semibold" color="secondary">Size</Typography></div>
+                <div style={{ display: 'table-cell', width: '40px' }} />
+              </div>
+              {files.map((file) => <FileListRow key={file.filePath} {...rowProps(file)} />)}
+            </div>
+          );
+        })()}
+      </Container>
+    </Container>
+  );
+};
+
+// Opens a local file the way useFileViewer opens a cloud one, in the same shape, so the same viewers draw it. Text is
+// kept in the page until saved; a change made outside (another app) is read again, or offered when there are unsaved edits.
+const useLocalViewer = (localPath) => {
+  const [state, setState] = useState(IDLE_VIEWER_STATE);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [changedOutside, setChangedOutside] = useState(false);
+  const [readings, setReadings] = useState(0);
+  const pathRef = useRef(localPath);
+  pathRef.current = localPath;
+  const contentRef = useRef('');
+  const dirtyRef = useRef(false);
+  const seenRef = useRef(null);
+  const lastEditRef = useRef(0);
+  const urlsRef = useRef([]);
+  const shownRef = useRef(null);
+  dirtyRef.current = dirty;
+
+  const updateContent = useCallback((next) => {
+    contentRef.current = next;
+    lastEditRef.current = Date.now();
+    setDirty(true);
+    if (/\.flow$/i.test(pathRef.current || '')) setState((s) => (s.viewerType === 'text' ? { ...s, content: next } : s));
+  }, []);
+
+  useEffect(() => {
+    if (!localPath) {
+      setState((s) => (s.status === 'idle' ? s : IDLE_VIEWER_STATE));
+      return undefined;
+    }
+    let cancelled = false;
+    // The same file read again (changed by another app) stays on screen while it is read; another file starts afresh.
+    const quiet = shownRef.current === localPath;
+    shownRef.current = localPath;
+    if (!quiet) {
+      contentRef.current = '';
+      setState({ ...IDLE_VIEWER_STATE, status: 'loading' });
+    }
+    dirtyRef.current = false;
+    setDirty(false);
+    setChangedOutside(false);
+    const ready = (patch) => { if (!cancelled) setState((s) => ({ ...s, status: 'ready', version: readings, ...patch })); };
+    const keepUrl = (url) => { if (url.startsWith('blob:')) urlsRef.current.push(url); return url; };
+
+    (async () => {
+      try {
+        const entry = await localFiles.stat(localPath);
+        if (cancelled) return;
+        const metadata = localMeta(entry);
+        seenRef.current = entry.modified;
+        const viewerType = getViewerType(metadata, localPath);
+        if (viewerType === 'directory') return ready({ viewerType, metadata, isReadOnly: false });
+        if (viewerType === 'text') {
+          const isDocx = /\.docx$/i.test(localPath);
+          const content = isDocx ? await renderDocxBlobToEditableHtml(await localFiles.readBlob(localPath)) : await localFiles.readText(localPath);
+          contentRef.current = content;
+          return ready({ viewerType, metadata, content, isReadOnly: isDocx && !localFiles.canWriteDocx(), connectionStatus: 'local' });
+        }
+        if (viewerType === 'video' || viewerType === 'audio') return ready({ viewerType, metadata, isReadOnly: true, streamingSrc: keepUrl(await localFiles.urlOf(localPath)) });
+        if (viewerType === 'image') return ready({ viewerType, metadata, isReadOnly: false, imageSrc: keepUrl(await localFiles.urlOf(localPath)) });
+        if (viewerType === '3d') return ready({ viewerType, metadata, isReadOnly: true, modelSrc: keepUrl(await localFiles.urlOf(localPath)), modelFormat: localPath.split('.').pop()?.toLowerCase() || 'glb' });
+        if (viewerType === 'pdf') return ready({ viewerType, metadata, isReadOnly: false, pdfBlob: await localFiles.readBlob(localPath) });
+        if (viewerType === 'slides' || viewerType === 'sheet') return ready({ viewerType, metadata, isReadOnly: false, fileBlob: await localFiles.readBlob(localPath) });
+        return ready({ viewerType: 'binary', metadata, isReadOnly: true });
+      } catch (err) {
+        if (!cancelled) setState((s) => ({ ...s, status: 'error', errorMessage: err.message || 'The file could not be opened.', notAllowed: Boolean(err.notAllowed) }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      for (const url of urlsRef.current) URL.revokeObjectURL(url);
+      urlsRef.current = [];
+    };
+  }, [localPath, readings]);
+
+  // The folder holding the open file is watched; a newer file than the one read is read again unless there are edits.
+  useEffect(() => {
+    const folder = localPath && localFiles.parentOf(localPath);
+    if (!folder || state.viewerType === 'directory' || state.status !== 'ready') return undefined;
+    return localFiles.watch(folder, async () => {
+      const entry = await localFiles.stat(localPath).catch(() => null);
+      if (!entry || entry.modified === seenRef.current) return;
+      if (dirtyRef.current) setChangedOutside(true);
+      else setReadings((count) => count + 1);
+    });
+  }, [localPath, state.viewerType, state.status]);
+
+  const saved = (entry) => {
+    if (entry?.modified) seenRef.current = entry.modified;
+    setState((s) => (s.metadata && entry ? { ...s, metadata: { ...s.metadata, size: entry.size, updatedAt: entry.modified } } : s));
+  };
+
+  // The editors pass changes on half a second after the last key, so a save waits for the last one.
+  const save = useCallback(async () => {
+    const target = pathRef.current;
+    if (!target || !dirtyRef.current || shownRef.current !== target) return;
+    setSaving(true);
+    try {
+      const wait = 650 - (Date.now() - lastEditRef.current);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (pathRef.current !== target) return;
+      const entry = /\.docx$/i.test(target) ? await localFiles.writeDocx(target, contentRef.current) : await localFiles.writeText(target, contentRef.current);
+      saved(entry);
+      setDirty(false);
+      setChangedOutside(false);
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const saveBlob = useCallback(async (blob) => {
+    setSaving(true);
+    try {
+      saved(await localFiles.writeBlob(pathRef.current, blob));
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const readAgain = useCallback(() => setReadings((count) => count + 1), []);
+  const keepMine = useCallback(() => setChangedOutside(false), []);
+  const setMetadata = useCallback((updater) => setState((s) => ({ ...s, metadata: typeof updater === 'function' ? updater(s.metadata) : updater })), []);
+
+  return { ...state, updateContent, pathRef, setMetadata, dirty, saving, save, saveBlob, changedOutside, readAgain, keepMine, local: true };
+};
+
+// Files the system handed to the desktop app (double-click, Open with) open in place, wherever the person is in the app.
+export const OpenedFiles = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (localFiles.mode() !== 'desktop') return undefined;
+    let live = true;
+    const take = async () => {
+      await localFiles.state();
+      const files = await localFiles.takeOpened().catch(() => []);
+      if (live && files.length) navigate(localFiles.toUrl(files[files.length - 1]) + '/');
+    };
+    take();
+    const stop = localFiles.onOpened(take);
+    return () => { live = false; stop(); };
+  }, [navigate]);
+  return null;
 };
 
 const EDITOR_PEER_COLORS = [
@@ -2830,23 +3589,31 @@ export const FilesPage = () => {
 
   const imageRef = useRef(null);
 
-  const { success: showSuccess, error: showError, warning: showWarning, info: showInfo } = useNotification();
+  const { success: showSuccess, error: showError, warning: showWarning, info: showInfo, confirm } = useNotification();
 
   // ─── Derive active path directly from URL (no state needed) ───────────────
-  const activePath = pathFromUrl(location.pathname);
+  // Under /computer the page shows the files on this computer instead of the cloud.
+  const isLocal = location.pathname === '/computer' || location.pathname.startsWith('/computer/');
+  const [localAccess, setLocalAccess] = useState(null);
+  const readLocalAccess = useCallback(() => localFiles.state().then(setLocalAccess).catch(() => setLocalAccess({ mode: localFiles.mode(), allowed: false })), []);
+  useEffect(() => { readLocalAccess(); }, [readLocalAccess]);
+  const localPath = isLocal && localAccess ? localFiles.fromUrl(location.pathname) : null;
+  const activePath = isLocal ? null : pathFromUrl(location.pathname);
 
   useEffect(() => {
     if (needsEndSlash(location.pathname)) navigate(location.pathname + '/' + location.search + location.hash, { replace: true });
   }, [location.pathname, location.search, location.hash, navigate]);
-  const looksLikeFile = (activePath?.split('/').pop() || '').includes('.');
+  const looksLikeFile = ((isLocal ? location.pathname.replace(/\/+$/, '') : activePath)?.split('/').pop() || '').includes('.');
 
   // ─── File viewer hook — owns loading, Yjs, blob lifecycle ─────────────────
-  const viewer = useFileViewer(activePath);
+  const cloudViewer = useFileViewer(activePath);
+  const localViewer = useLocalViewer(localPath);
+  const viewer = isLocal ? localViewer : cloudViewer;
 
   // ─── Starred state ─────────────────────────────────────────────────────────
   useEffect(() => {
     const fileId = viewer.metadata?._id;
-    if (!fileId) { setIsStarred(false); return; }
+    if (!fileId || viewer.local) { setIsStarred(false); return; }
     (async () => {
       try {
         const { default: userService } = await import('../client/user.client');
@@ -2874,13 +3641,86 @@ export const FilesPage = () => {
     }
   }, [viewer.metadata?._id, isStarred, showError]);
 
-  const clearFileSelection = useCallback(() => {
+  const clearFileSelection = useCallback(async () => {
+    if (isLocal) {
+      if (localViewer.dirty && !(await confirm('Leave without saving your changes?', { title: 'Unsaved changes', confirmLabel: 'Leave', color: 'error' }))) return;
+      const parent = localPath ? localFiles.parentOf(localPath) : null;
+      navigate(parent ? localFiles.toUrl(parent) : '/computer', { replace: true });
+      return;
+    }
     const currentPath = viewer.pathRef.current;
     const parentPath = currentPath
       ? (fileService.getParentPath(currentPath) || userRoot)
       : userRoot;
     navigate('/files' + parentPath, { replace: true });
-  }, [navigate, userRoot, viewer.pathRef]);
+  }, [navigate, userRoot, viewer.pathRef, isLocal, localPath, localViewer.dirty, confirm]);
+
+  // A local file is saved back to the same file: with Save, or Ctrl+S / Cmd+S. Leaving with changes asks first.
+  const saveLocal = useCallback(async () => {
+    try {
+      await localViewer.save();
+      showSuccess('Saved');
+    } catch (err) {
+      showError(`Could not save: ${err.message}`);
+    }
+  }, [localViewer, showSuccess, showError]);
+  useEffect(() => {
+    if (!isLocal || localViewer.viewerType !== 'text' || localViewer.isReadOnly) return undefined;
+    const onKey = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        saveLocal();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isLocal, localViewer.viewerType, localViewer.isReadOnly, saveLocal]);
+  useEffect(() => {
+    if (!isLocal || !localViewer.dirty) return undefined;
+    const onLeave = (event) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, [isLocal, localViewer.dirty]);
+  const saveLocalBlob = useCallback(async (blob, what) => {
+    try {
+      await localViewer.saveBlob(blob);
+      showSuccess(`${what} saved`);
+    } catch (err) {
+      showError(`Could not save: ${err.message}`);
+      throw err;
+    }
+  }, [localViewer, showSuccess, showError]);
+
+  // Drops onto the folders of the file browser: local items onto a cloud folder are uploaded, cloud items onto a local
+  // folder are saved there, and local items onto a local folder are moved.
+  const dropOnCloudFolder = useCallback(async (event, cloudFolder) => {
+    const carried = readDrag(event);
+    const waiting = carried?.from === 'local' ? localFilesOf(carried.paths) : !carried && event.dataTransfer.files?.length ? droppedFiles(event.dataTransfer) : null;
+    if (!waiting) return;
+    try {
+      const { count, failed } = await uploadToCloud(await waiting, cloudFolder);
+      if (failed.length) showError(`${failed.length} file(s) could not be uploaded`);
+      if (count) showSuccess(`Uploaded ${count} file(s) to ${cloudFolder}`);
+      driveRefreshRef.current?.();
+    } catch (err) {
+      showError(`Could not upload: ${err.response?.data?.message || err.message}`);
+    }
+  }, [showSuccess, showError]);
+  const dropOnLocalFolder = useCallback(async (event, folder) => {
+    const carried = readDrag(event);
+    const waiting = !carried && event.dataTransfer.files?.length ? droppedFiles(event.dataTransfer) : null;
+    try {
+      if (carried?.from === 'cloud') showSuccess(`Saved ${await downloadToLocal(carried.items, folder)} file(s) to this computer`);
+      else if (carried?.from === 'local') {
+        for (const one of carried.paths) {
+          const moved = await localFiles.move(one, folder, { onConflict: 'keepBoth' });
+          if (moved?.path) showSuccess(`Moved to ${moved.path}`);
+        }
+      } else if (waiting) showSuccess(`Copied ${await copyDroppedToLocal(await waiting, folder)} item(s)`);
+    } catch (err) {
+      showError(err.message);
+    }
+  }, [showSuccess, showError]);
 
   const loadFileTree = useCallback(async (showLoadingState = true) => {
     try {
@@ -2921,6 +3761,7 @@ export const FilesPage = () => {
 
   // ─── Notifications ─────────────────────────────────────────────────────────
   useEffect(() => {
+    if (!user) return undefined;
     const cleanup = fileService.onFileNotification(
       (changeType, data) => {
         const currentPath = viewer.pathRef.current;
@@ -2959,7 +3800,7 @@ export const FilesPage = () => {
     );
 
     return cleanup;
-  }, [loadFileTree, refreshLatestVersionContent, navigate, showInfo, showSuccess, showWarning, showError, userRoot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user, loadFileTree, refreshLatestVersionContent, navigate, showInfo, showSuccess, showWarning, showError, userRoot]); // eslint-disable-line react-hooks/exhaustive-deps
   
   const handleVersionLoaded = useCallback((versionData) => {
     if (versionData?.refreshVersionData) {
@@ -3051,9 +3892,11 @@ export const FilesPage = () => {
     }
   }, [loadFileTree, navigateToPath]);
 
+  // My Drive needs a session; the files on this computer do not, so without one nothing is asked of the server.
   useEffect(() => {
-    loadFileTree(true);
-  }, [loadFileTree]);
+    if (user) loadFileTree(true);
+    else setIsLoading(false);
+  }, [loadFileTree, user]);
 
   const handleVersionDownload = useCallback(async () => {
     if (!versionView) return;
@@ -3160,6 +4003,22 @@ export const FilesPage = () => {
       );
     }
 
+    if (isLocal && viewer.status === 'error' && viewer.notAllowed) {
+      return <LocalAccess mode={localAccess?.mode} onAllowed={() => { readLocalAccess(); localViewer.readAgain(); }} />;
+    }
+
+    if (isLocal && viewer.status === 'error') {
+      return (
+        <Container layout="flex" align="center" justify="center" minHeight="100vh" width="100%">
+          <Container layout="flex-column" align="center" gap="md">
+            <Icon name="FiAlertCircle" size="xl" color="warning" />
+            <Typography size="md">{viewer.errorMessage}</Typography>
+            <Button color="primary" size="sm" onClick={clearFileSelection}><Icon name="FiArrowLeft" size="xs" /> Back</Button>
+          </Container>
+        </Container>
+      );
+    }
+
     if (viewer.status === 'error') {
       return (
         <Container layout="flex" align="center" justify="center" minHeight="100vh" width="100%">
@@ -3207,6 +4066,17 @@ export const FilesPage = () => {
           </Container>
         );
       }
+      if (isLocal) {
+        return (
+          <LocalView
+            localPath={localPath}
+            access={localAccess}
+            onAccessChange={readLocalAccess}
+            fileTree={fileTree}
+            userRoot={userRoot}
+          />
+        );
+      }
       return (
         <DriveView
           onRefresh={driveRefreshRef}
@@ -3217,7 +4087,9 @@ export const FilesPage = () => {
     }
 
     const { viewerType, metadata, isReadOnly, content, connectionStatus, updateContent, ytext, provider, imageSrc, streamingSrc, pdfBlob, fileBlob, modelSrc, modelFormat, setMetadata } = viewer;
-    const editorMode = activePath?.match(/\.docx?$/i) ? 'document' : activePath?.match(/\.(md|mdx|txt)$/i) ? 'markdown' : 'code';
+    const shownPath = isLocal ? localPath : activePath;
+    const editorMode = shownPath?.match(/\.docx?$/i) ? 'document' : shownPath?.match(/\.(md|mdx|txt)$/i) ? 'markdown' : 'code';
+    const shownKey = `${metadata.filePath}:${viewer.version || 0}`;
     // Native y-monaco binding handles code mode; markdown/document keep the
     // manual updateContent bridge (TipTap requires XmlFragment storage,
     // incompatible with the server's Y.Text(string) model; MDXEditor has no
@@ -3225,15 +4097,15 @@ export const FilesPage = () => {
     const collabYText    = editorMode === 'code' ? ytext    : null;
     const collabProvider = editorMode === 'code' ? provider : null;
     // A flow file is drawn as its diagram; its text can be shown instead, and is shown when it cannot be read as a flow.
-    const isFlowFile = viewerType === 'text' && /\.flow$/i.test(activePath || '');
+    const isFlowFile = viewerType === 'text' && /\.flow$/i.test(shownPath || '');
     const flowError = isFlowFile ? parseFlow(content).error : null;
     const showFlowText = isFlowFile && (flowAsText || Boolean(flowError));
 
     const flowPage = isFlowFile && !showFlowText;
-    const isTableFile = viewerType === 'text' && /\.(csv|tsv)$/i.test(activePath || '');
+    const isTableFile = viewerType === 'text' && /\.(csv|tsv)$/i.test(shownPath || '');
     const sheetPage = isTableFile && !flowAsText;
     // A web page is shown as the page itself, in a sealed frame with no network; its code is a click away.
-    const isPageFile = viewerType === 'text' && /\.html?$/i.test(activePath || '');
+    const isPageFile = viewerType === 'text' && /\.html?$/i.test(shownPath || '');
     const webPage = isPageFile && !flowAsText;
     const sheetView = csvAsData ? 'data' : 'grid';
 
@@ -3251,7 +4123,19 @@ export const FilesPage = () => {
             <Button size="sm" variant="ghost" onClick={clearFileSelection} title="Back to files">
               <Icon name="FiArrowLeft" size="xs" />
             </Button>
-            {viewerType === 'text' && !isReadOnly && (
+            {isLocal && (
+              <Container layout="flex" align="center" gap="xs">
+                <Icon name="FiMonitor" size="sm" color="secondary" />
+                <Typography size="xs" color="secondary">This computer</Typography>
+                {viewerType === 'text' && !isReadOnly && (
+                  <Button size="xs" color={viewer.dirty ? 'primary' : 'secondary'} disabled={viewer.saving || !viewer.dirty} onClick={saveLocal} title="Save (Ctrl+S)">
+                    <Icon name={viewer.saving ? 'FiLoader' : 'FiSave'} size="xs" />
+                    {viewer.saving ? 'Saving…' : viewer.dirty ? 'Save' : 'Saved'}
+                  </Button>
+                )}
+              </Container>
+            )}
+            {!isLocal && viewerType === 'text' && !isReadOnly && (
               <Container layout="flex" align="center" gap="xs">
                 {connectionStatus === 'connected' && (
                   <>
@@ -3305,16 +4189,31 @@ export const FilesPage = () => {
                 <Icon name={flowAsText ? (isTableFile ? 'FiGrid' : isPageFile ? 'FiGlobe' : 'FiGitMerge') : 'FiCode'} size="xs" />
               </Button>
             )}
-            <Button size="sm" variant="ghost" onClick={handleToggleStar} title={isStarred ? 'Unstar file' : 'Star file'}>
-              <Icon name={isStarred ? 'FiStar' : 'FiStar'} size="xs" color={isStarred ? 'warning' : 'secondary'} style={isStarred ? { fill: 'currentColor' } : {}} />
-            </Button>
+            {!isLocal && (
+              <Button size="sm" variant="ghost" onClick={handleToggleStar} title={isStarred ? 'Unstar file' : 'Star file'}>
+                <Icon name={isStarred ? 'FiStar' : 'FiStar'} size="xs" color={isStarred ? 'warning' : 'secondary'} style={isStarred ? { fill: 'currentColor' } : {}} />
+              </Button>
+            )}
           </Container>
         </Card>
+
+        {isLocal && viewer.changedOutside && (
+          <Card layout="flex" align="center" justify="between" padding="sm" width="100%" margin="none">
+            <Container layout="flex" align="center" gap="xs" padding="none">
+              <Icon name="FiAlertTriangle" size="sm" color="warning" />
+              <Typography size="xs" color="warning">This file was changed by another app while you have unsaved changes.</Typography>
+            </Container>
+            <ButtonGroup spaced selectable={false} justify="end">
+              <Button size="xs" color="secondary" onClick={localViewer.readAgain}>Open theirs</Button>
+              <Button size="xs" color="primary" onClick={localViewer.keepMine}>Keep mine</Button>
+            </ButtonGroup>
+          </Card>
+        )}
 
         <Container layout="flex" align="center" justify="center" flexFill width="100%" height="100%" padding="sm" overflow="auto">
           {flowPage ? (
             <Flow
-              key={`flow-${metadata.filePath}`}
+              key={`flow-${shownKey}`}
               viewKey={metadata.filePath}
               content={content}
               onContentChange={updateContent}
@@ -3325,9 +4224,9 @@ export const FilesPage = () => {
               minHeight="100%"
             />
           ) : webPage ? (
-            <Frame key={`page-${metadata.filePath}`} html={content || ''} title={metadata.fileName} width="100%" height="100%" minHeight="100%" />
+            <Frame key={`page-${shownKey}`} html={content || ''} title={metadata.fileName} width="100%" height="100%" minHeight="100%" />
           ) : sheetPage ? (
-            <Sheet key={`sheet-text-${metadata.filePath}`} text={content || ''} fileName={metadata.fileName} view={sheetView} editable={!isReadOnly} onTextChange={updateContent} />
+            <Sheet key={`sheet-text-${shownKey}`} text={content || ''} fileName={metadata.fileName} view={sheetView} editable={!isReadOnly} onTextChange={updateContent} />
           ) : viewerType === 'text' ? (
             <Container layout="flex-column" gap="xs" padding="none" width="100%" height="100%">
             {flowError && (
@@ -3337,7 +4236,7 @@ export const FilesPage = () => {
               </Container>
             )}
             <Editor
-              key={`text-editor-${metadata.filePath}`}
+              key={`text-editor-${shownKey}`}
               mode={editorMode}
               filePath={metadata.filePath}
               content={content}
@@ -3357,14 +4256,14 @@ export const FilesPage = () => {
             <Container layout="flex" align="center" justify="center" width="100%">
               <Image
                 ref={imageRef}
-                key={`image-viewer-${metadata.filePath}`}
+                key={`image-viewer-${shownKey}`}
                 src={imageSrc}
                 alt={metadata.fileName}
                 editable={!isReadOnly}
                 size="xl"
                 fit="contain"
                 fileName={metadata.fileName.split('.')[0]}
-                onSave={handleImageSave}
+                onSave={isLocal ? ({ blob }) => saveLocalBlob(blob, 'Picture') : handleImageSave}
                 allowDownload={true}
                 controlsPlacement="bottom-right"
               />
@@ -3372,14 +4271,14 @@ export const FilesPage = () => {
           ) : viewerType === 'video' ? (
             <Container layout="flex" align="center" justify="center" width="100%">
               {(() => {
-                const posterUrl = metadata.mediaMetadata?.thumbnailId
+                const posterUrl = !isLocal && metadata.mediaMetadata?.thumbnailId
                   ? `${baseUrl}/files/${encodeURIComponent(metadata.filePath)}/thumbnail`
                   : null;
                 return (
                   <Video
                     key={`video-player-${metadata.filePath}`}
                     src={streamingSrc}
-                    crossOrigin="use-credentials"
+                    crossOrigin={isLocal ? undefined : 'use-credentials'}
                     controls={true}
                     autoPlay={false}
                     loop={false}
@@ -3399,20 +4298,20 @@ export const FilesPage = () => {
                 const title = meta?.title || metadata.fileName.replace(/\.[^/.]+$/, '');
                 // Bust the cover image cache when coverArtId changes so a
                 // freshly-uploaded image replaces the previous one in the UI.
-                const coverUrl = meta?.coverArtId
+                const coverUrl = !isLocal && meta?.coverArtId
                   ? `${baseUrl}/files/${encodeURIComponent(metadata.filePath)}/cover?v=${meta.coverArtId}`
                   : null;
                 return (
                   <Audio
                     key={`audio-player-${metadata.filePath}`}
                     src={streamingSrc}
-                    crossOrigin="use-credentials"
+                    crossOrigin={isLocal ? undefined : 'use-credentials'}
                     title={title}
                     artist={meta?.artist || null}
                     album={meta?.album || null}
                     cover={coverUrl}
                     metadata={meta}
-                    editable={!isReadOnly}
+                    editable={!isReadOnly && !isLocal}
                     onMetadataSave={async (patch) => {
                       const res = await fileService.updateMetadata(metadata.filePath, { mediaMetadata: patch });
                       const next = res?.file?.mediaMetadata;
@@ -3433,12 +4332,12 @@ export const FilesPage = () => {
             <Slides key={`slides-${metadata.filePath}`} blob={fileBlob} fileName={metadata.fileName} />
           ) : viewerType === 'sheet' ? (
             <Sheet
-              key={`sheet-${metadata.filePath}`}
+              key={`sheet-${shownKey}`}
               blob={fileBlob}
               fileName={metadata.fileName}
               view={sheetView}
               editable={!isReadOnly && /.(xlsx|csv|tsv)$/i.test(metadata.fileName)}
-              onSave={async (saved) => {
+              onSave={isLocal ? (saved) => saveLocalBlob(saved, 'Sheet') : async (saved) => {
                 const folder = metadata.filePath.slice(0, metadata.filePath.lastIndexOf('/')) || '/';
                 try {
                   await fileService.uploadFiles([new File([saved], metadata.fileName, { type: saved.type })], folder, null, true);
@@ -3451,11 +4350,11 @@ export const FilesPage = () => {
             />
           ) : viewerType === 'pdf' ? (
             <PdfViewer
-              key={`pdf-viewer-${metadata.filePath}`}
+              key={`pdf-viewer-${shownKey}`}
               ref={pdfRef}
               fileName={metadata.fileName}
               readOnly={isReadOnly}
-              onSave={!isReadOnly ? async (savedBlob) => {
+              onSave={isLocal ? (savedBlob) => saveLocalBlob(savedBlob, 'PDF') : !isReadOnly ? async (savedBlob) => {
                 try {
                   const reader = new FileReader();
                   reader.readAsDataURL(savedBlob);
@@ -3498,7 +4397,19 @@ export const FilesPage = () => {
           ) : (
             <Container layout="flex" align="center" justify="center" flexFill>
               <Container layout="flex-column" align="center" gap="md">
-                {metadata.filePath?.match(/\.zip$/i) ? (
+                {isLocal ? (
+                  <>
+                    <Icon name={getFileIcon(metadata)} size="48" />
+                    <Typography size="lg">{metadata.fileName}</Typography>
+                    <Typography size="sm">Filesystem One has no viewer for this file.{localFiles.canUseSystem() ? ' Open it with the app the system uses for it.' : ''}</Typography>
+                    {localFiles.canUseSystem() && (
+                      <ButtonGroup spaced selectable={false} justify="center">
+                        <Button color="primary" size="md" onClick={() => localFiles.openWithSystem(metadata.filePath).catch((err) => showError(err.message))}><Icon name="FiExternalLink" size="xs" /> Open with the system</Button>
+                        <Button color="secondary" size="md" onClick={() => localFiles.reveal(metadata.filePath).catch((err) => showError(err.message))}><Icon name="FiFolder" size="xs" /> {localAccess?.platform === 'darwin' ? 'Show in Finder' : 'Show in File Explorer'}</Button>
+                      </ButtonGroup>
+                    )}
+                  </>
+                ) : metadata.filePath?.match(/\.zip$/i) ? (
                   <>
                     <Icon name="FiArchive" size="48" />
                     <Typography size="lg" animation="slide" animationDuration={700} animationConfig={FROM_BELOW}>Zip Archive</Typography>
@@ -3557,6 +4468,34 @@ export const FilesPage = () => {
           )}
         </Container>
 
+        {isLocal ? (
+          <Card className="file-metadata-bar" padding="sm" width="100%" backgroundColor="surface" margin="none">
+            <Container layout="flex" align="center" justify="between" width="100%" padding="none" gap="sm">
+              <Container layout="flex" align="center" gap="sm" padding="none">
+                {getTypeBadge(viewerType, shownPath) && <Badge size="xs" color={getTypeBadge(viewerType, shownPath).color}>{getTypeBadge(viewerType, shownPath).label}</Badge>}
+                <Typography size="xs" color="secondary">{formatFileSize(metadata.size || 0)}</Typography>
+                {metadata.updatedAt && <Typography size="xs" color="secondary">Changed {formatDate(metadata.updatedAt)}</Typography>}
+                {isReadOnly && viewerType === 'text' && <Typography size="xs" color="warning">Saving a Word document needs the desktop app</Typography>}
+              </Container>
+              <ButtonGroup spaced selectable={false} justify="end">
+                {user ? (
+                  <Button size="xs" color="secondary" title="Upload a copy to My Drive" genie={{ trigger: 'click', content: ({ onClose }) => <LocalUploadForm item={metadata} fileTree={fileTree} userRoot={userRoot} onBack={() => onClose?.()} /> }}>
+                    <Icon name="FiUploadCloud" size="xs" /> Upload to My Drive
+                  </Button>
+                ) : (
+                  <Button size="xs" color="secondary" title="Uploading needs a Filesystem One account" onClick={() => navigate('/login', { state: { from: location.pathname } })}>
+                    <Icon name="FiLogIn" size="xs" /> Sign in to upload
+                  </Button>
+                )}
+                {localFiles.canUseSystem() && (
+                  <Button size="xs" color="secondary" onClick={() => localFiles.reveal(metadata.filePath).catch((err) => showError(err.message))}>
+                    <Icon name="FiFolder" size="xs" /> {localAccess?.platform === 'darwin' ? 'Show in Finder' : 'Show in File Explorer'}
+                  </Button>
+                )}
+              </ButtonGroup>
+            </Container>
+          </Card>
+        ) : (
         <FileMetadata
           file={{ ...metadata, name: metadata.fileName, isImage: viewerType === 'image' }}
           typeBadge={getTypeBadge(viewerType, activePath)}
@@ -3570,6 +4509,7 @@ export const FilesPage = () => {
           } : undefined}
           isSavingImage={isSavingImage}
         />
+        )}
       </Container>
     );
   };
@@ -3610,10 +4550,14 @@ export const FilesPage = () => {
         genie={{
           trigger: 'click',
           content: () => (
-            <Container minWidth="320px">
-              <FileBrowser
+            <Container layout="flex-column" gap="sm" minWidth="320px">
+              {localFiles.mode() && <Typography size="xs" weight="semibold" color="secondary">My Drive</Typography>}
+              {!user && <Button size="xs" color="secondary" onClick={() => navigate('/login', { state: { from: location.pathname } })}><Icon name="FiLogIn" size="xs" /> Sign in for My Drive</Button>}
+              {user && <FileBrowser
                 fileTree={fileTree}
-                currentPath={viewer.metadata?.filePath || userRoot}
+                currentPath={isLocal ? null : viewer.metadata?.filePath || userRoot}
+                canDropInto={(node) => node.metadata?.type === 'directory'}
+                onDropInto={(event, node) => dropOnCloudFolder(event, node.id)}
                 onPathSelect={navigateToPath}
                 getNodeGenie={(node) => ({
                   trigger: 'contextmenu',
@@ -3629,7 +4573,23 @@ export const FilesPage = () => {
                     />
                   )
                 })}
-              />
+              />}
+              {localFiles.mode() && (
+                <>
+                  <Divider />
+                  <Typography size="xs" weight="semibold" color="secondary">This computer</Typography>
+                  {localAccess?.allowed ? (
+                    <LocalTree
+                      selectedPath={localPath}
+                      onSelect={(target) => navigate(localFiles.toUrl(target) + '/')}
+                      canDropInto={(node) => node.metadata?.type === 'directory'}
+                      onDropInto={(event, node) => dropOnLocalFolder(event, node.id)}
+                    />
+                  ) : (
+                    <Button size="xs" color="secondary" onClick={() => navigate('/computer')}><Icon name="FiMonitor" size="xs" /> Open the files on this computer</Button>
+                  )}
+                </>
+              )}
             </Container>
           )
         }}
@@ -3637,7 +4597,7 @@ export const FilesPage = () => {
         aria-label="Open file explorer"
       />
 
-      <FloatingActionButton
+      {!isLocal && <FloatingActionButton
         icon="FiPlus"
         position="bottom-right"
         size="lg"
@@ -3659,7 +4619,7 @@ export const FilesPage = () => {
           ),
           trigger: 'click'
         }}
-      />
+      />}
     </Page>
   );
 };

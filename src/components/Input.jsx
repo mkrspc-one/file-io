@@ -43,6 +43,7 @@ export const Input = ({
     marginBottom = null, // 'none', 'xs', 'sm', 'md', 'lg', 'xl' or custom value
     multiline = false, // Enable textarea for multiline input
     rows = 3, // Number of rows for textarea (when multiline is true)
+    backgroundColor = null, // Fill in every state: null (variant default), 'background', 'surface', 'transparent'
     // Validation props
     validate = false, // Enable/disable validation - now defaults to false, auto-enabled by required
     minLength = null, // Minimum length validation
@@ -283,7 +284,8 @@ export const Input = ({
     };
 
     const getVariantClass = () => {
-        return `themed-input-${inputVariant}`;
+        const fill = ['background', 'surface', 'transparent'].includes(backgroundColor) ? ` input-bg-${backgroundColor}` : '';
+        return `themed-input-${inputVariant}${fill}`;
     };
 
     const getColorClass = () => colorClass;

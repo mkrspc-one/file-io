@@ -10,7 +10,7 @@ const DROPDOWN_MIN_HEIGHT = 80;
 const VIEWPORT_MARGIN = 8;
 
 const SELECT_VALIDATION_STATES = new Set(['default', 'success', 'warning', 'error']);
-const SELECT_COLOR_OPTIONS = ['primary', 'secondary', 'tertiary'];
+const SELECT_COLOR_OPTIONS = ['primary', 'secondary', 'tertiary', 'error'];
 
 const sanitizeValidationState = (state) => (SELECT_VALIDATION_STATES.has(state) ? state : 'default');
 
@@ -24,12 +24,15 @@ const sanitizeValidationState = (state) => (SELECT_VALIDATION_STATES.has(state) 
 export const Select = ({
     className = '',
     variant = 'default', // 'default', 'outline', 'filled', 'underline'
-    color = 'primary', // 'primary', 'secondary', 'tertiary'
+    color = 'primary', // 'primary', 'secondary', 'tertiary', 'error'; an option may carry its own `color`
     size = 'md', // 'xxs', 'xs', 'sm', 'md', 'lg', 'xl'
     multiSelect = false, // Enable multi-select mode with badges
     menu = true, // false: no dropdown; a multi-select then only shows its badges, which can still be removed
+    onArrow = null, // With menu false: the arrow shows and is a button of its own, for a list the page shows below (open or shut)
+    arrowOpen = false, // With onArrow: whether what the arrow shows is open, which turns the arrow
+    arrowLabel = 'Show or hide the list', // With onArrow: what the arrow does, for screen readers and its hover text
     onBadgeClick = null, // Multi-select: called with a chosen value when its badge is clicked
-    options = [],
+    options = [], // { value, label, color?, disabled?, content? }: content, a node, is shown in the open list in place of the label
     value,
     onChange,
     placeholder = 'Search options...',
@@ -717,6 +720,20 @@ export const Select = ({
                 {menu && <div className={`select-dropdown-arrow ${isOpen ? 'select-dropdown-arrow-open' : ''}`}>
                     <Icon name="FiChevronDown" size={getDropdownArrowSize()} color={effectiveColor}/>
                 </div>}
+                {!menu && onArrow && (
+                    <div
+                        className={`select-dropdown-arrow select-dropdown-arrow-button ${arrowOpen ? 'select-dropdown-arrow-open' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={arrowLabel}
+                        aria-expanded={arrowOpen}
+                        title={arrowLabel}
+                        onClick={(event) => { event.stopPropagation(); onArrow(); }}
+                        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onArrow(); } }}
+                    >
+                        <Icon name="FiChevronDown" size={getDropdownArrowSize()} color={effectiveColor}/>
+                    </div>
+                )}
 
                 {isOpen && createPortal(
                     <div
@@ -742,7 +759,7 @@ export const Select = ({
                                     <div
                                         key={`${selectId}-option-${index}`}
                                         id={`${selectId}-option-${index}`}
-                                        className={`select-option ${getSizeClass().replace('select-', 'select-option-')} ${index === focusedIndex ? 'select-option-focused' : ''} ${option.disabled ? 'select-option-disabled' : ''} ${isSelected ? 'select-option-selected' : ''}`}
+                                        className={`select-option ${getSizeClass().replace('select-', 'select-option-')} ${index === focusedIndex ? 'select-option-focused' : ''} ${option.disabled ? 'select-option-disabled' : ''} ${isSelected ? 'select-option-selected' : ''} ${SELECT_COLOR_OPTIONS.includes(option.color) ? `select-option-colored select-color-${option.color}` : ''}`}
                                         style={option.style}
                                         role="option"
                                         aria-selected={isSelected}
@@ -768,7 +785,7 @@ export const Select = ({
                                                 )}
                                             </div>
                                         ) : (
-                                            option.label || option.value
+                                            option.content || option.label || option.value
                                         )}
                                     </div>
                                 );

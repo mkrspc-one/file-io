@@ -96,6 +96,11 @@
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
 
+/* Narrow items, such as menu buttons: as many columns of at least 140px as fit, down to one. */
+.container.grid-auto-xs, .themed-container.grid-auto-xs {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
 .container.grid-auto-lg, .themed-container.grid-auto-lg {
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
 }
@@ -174,21 +179,20 @@
 /* ===== Hoverable containers (`hoverable` prop) ===== */
 .container.container-hoverable, .themed-container.container-hoverable {
     cursor: pointer;
-    border-radius: var(--border-radius-lg);
-    transition: background-color 0.15s ease;
+    border-radius: var(--border-radius);
+    transition: background-color var(--motion-out) var(--ease);
 }
 
-.container.container-hoverable:hover, .themed-container.container-hoverable:hover {
-    background-color: var(--surface-accent-color, var(--surface-color));
-}
+@media (hover: hover) and (pointer: fine) {
+    .container.container-hoverable:hover, .themed-container.container-hoverable:hover {
+        background-color: var(--surface-accent-color, var(--surface-color));
+        transition-duration: var(--motion-in);
+    }
 
-/* A row that already has a fill, such as the selected one, keeps its colour and lightens on hover. */
-.container.container-hoverable.container-filled, .themed-container.container-hoverable.container-filled {
-    transition: background-color 0.15s ease, filter 0.15s ease;
-}
-
-.container.container-hoverable.container-filled:hover, .themed-container.container-hoverable.container-filled:hover {
-    filter: brightness(1.18) saturate(1.1);
+    /* A row that already has a fill, such as the selected one, keeps its colour and lightens on hover. */
+    .container.container-hoverable.container-filled:hover, .themed-container.container-hoverable.container-filled:hover {
+        filter: brightness(1.18) saturate(1.1);
+    }
 }
 
 /* ===== Multi-column System ===== */
@@ -479,16 +483,12 @@
 }
 
 /* Center child elements in centered containers */
-.container.align-center > .button,
 .container.align-center > .input-container,
 .container.align-center > .select-container,
-.container.justify-center > .button,
 .container.justify-center > .input-container,
 .container.justify-center > .select-container,
-.themed-container.align-center > .button,
 .themed-container.align-center > .input-container,
 .themed-container.align-center > .select-container,
-.themed-container.justify-center > .button,
 .themed-container.justify-center > .input-container,
 .themed-container.justify-center > .select-container {
     margin-left: auto;
@@ -553,13 +553,16 @@
 .container.genie-trigger,
 .themed-container.genie-trigger {
     cursor: pointer;
-    transition: background-color var(--transition-fast);
+    transition: background-color var(--motion-out) var(--ease);
 }
 
-.container.genie-trigger:hover,
-.themed-container.genie-trigger:hover {
-    background-color: var(--surface-accent-color);
-    border-radius: var(--border-radius-md);
+@media (hover: hover) and (pointer: fine) {
+    .container.genie-trigger:hover,
+    .themed-container.genie-trigger:hover {
+        background-color: var(--surface-accent-color);
+        border-radius: var(--border-radius);
+        transition-duration: var(--motion-in);
+    }
 }
 
 .container.has-genie-active,
@@ -577,6 +580,40 @@
     flex: none;
     grid-area: unset;
 }
+
+/* A column never wraps into a second column: in a box with a set height that pushed its content out sideways. */
+.container.layout-flex-column.flex-wrap, .themed-container.layout-flex-column.flex-wrap {
+    flex-wrap: nowrap;
+}
+
+/* In a column a filling block still counts its own content, so it grows its box and is never squeezed to nothing. */
+.container.layout-flex-column > .flex-fill, .themed-container.layout-flex-column > .flex-fill {
+    flex-basis: auto;
+}
+
+/* ===== Resizable borders (Container and Card `resizable`) =====
+   With the pointer on a border, only the side (or the two sides of a corner) that will move takes the theme's accent
+   colour, and the cursor shows which way it resizes; nothing else is drawn. */
+.resizable[data-resize-edge*='w'] { border-left-color: var(--primary-accent-color, var(--primary-color)); }
+.resizable[data-resize-edge*='e'] { border-right-color: var(--primary-accent-color, var(--primary-color)); }
+.resizable[data-resize-edge*='n'] { border-top-color: var(--primary-accent-color, var(--primary-color)); }
+.resizable[data-resize-edge*='s'] { border-bottom-color: var(--primary-accent-color, var(--primary-color)); }
+
+/* A Container has no outline to colour, so the side that will move glows faintly instead. */
+.themed-container.resizable[data-resize-edge='e'] { box-shadow: 6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='w'] { box-shadow: -6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='s'] { box-shadow: 0 6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='n'] { box-shadow: 0 -6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='se'] { box-shadow: 6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent), 0 6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='sw'] { box-shadow: -6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent), 0 6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='ne'] { box-shadow: 6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent), 0 -6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+.themed-container.resizable[data-resize-edge='nw'] { box-shadow: -6px 0 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent), 0 -6px 8px -6px color-mix(in srgb, var(--primary-accent-color, var(--primary-color)) 60%, transparent); }
+
+body[data-resize-cursor='ew'], body[data-resize-cursor='ew'] * { cursor: ew-resize !important; }
+body[data-resize-cursor='ns'], body[data-resize-cursor='ns'] * { cursor: ns-resize !important; }
+body[data-resize-cursor='nesw'], body[data-resize-cursor='nesw'] * { cursor: nesw-resize !important; }
+body[data-resize-cursor='nwse'], body[data-resize-cursor='nwse'] * { cursor: nwse-resize !important; }
+body[data-resizing], body[data-resizing] * { user-select: none !important; }
 
 /* reveal: rises, slides, grows or comes into focus once as the part scrolls into view */
 .reveal {

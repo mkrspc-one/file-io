@@ -3,7 +3,7 @@ import authService from '../client/auth.client';
 import userService from '../client/user.client';
 import themeService from '../client/theme.client';
 import { useTheme } from '@contexts/ThemeContext';
-import { isAway, backNow, lastUser, serverReady, attemptTokenRefresh } from '../client/app.client';
+import { isAway, backNow, lastUser, serverReady, attemptTokenRefresh, localOnly } from '../client/app.client';
 import { useNotification } from './NotificationContext';
 
 const AuthContext = createContext();
@@ -38,6 +38,11 @@ export const AuthProvider = ({ children }) => {
     };
 
     const initAuth = async () => {
+        if (localOnly()) {
+            setUser(null);
+            setIsLoading(false);
+            return;
+        }
         const known = lastUser();
         if (known && isAway()) {
             stepAway(known);

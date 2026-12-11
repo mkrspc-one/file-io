@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Container, Icon, Input, Typography, ButtonGroup } from './Components';
-import { FileName, getFileIcon } from './FileCard';
+import { FileName, getFileIcon, dragProps } from './FileCard';
 import './styles/FileCard.css';
 
 const formatSize = (bytes) => {
@@ -16,7 +16,7 @@ const formatDate = (dateStr) => {
     return new Date(dateStr).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect, selectionMode, renderShareForm, renderMoveForm, renderCopyForm }) => {
+const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect, selectionMode, renderShareForm, renderMoveForm, renderCopyForm, onOpen, extraActions = [], deleteNote = 'This action cannot be undone.', dragData = null, onDropInto = null, shareLabel = 'Share', shareIcon = 'FiShare2' }) => {
     const navigate = useNavigate();
     const [menuView, setMenuView] = useState('actions');
     const [renameValue, setRenameValue] = useState(file.fileName);
@@ -26,7 +26,8 @@ const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect,
             onSelect?.(file._id);
             return;
         }
-        navigate('/files' + file.filePath);
+        if (onOpen) onOpen(file);
+        else navigate('/files' + file.filePath);
     };
 
     const resetMenu = () => {
@@ -60,32 +61,48 @@ const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect,
                         <Icon name={file.type === 'directory' ? 'FiFolder' : 'FiEdit2'} size="xs" />
                         {file.type === 'directory' ? 'Open' : 'Edit'}
                     </Button>
-                    {file.type !== 'directory' && (
+                    {file.type !== 'directory' && onDownload && (
                         <Button size="xs" align="left" width="100%" onClick={() => onDownload?.(file)}>
                             <Icon name="FiDownload" size="xs" />
                             Download
                         </Button>
                     )}
-                    <Button size="xs" align="left" width="100%" onClick={() => setMenuView('share')}>
-                        <Icon name="FiShare2" size="xs" />
-                        Share
-                    </Button>
-                    <Button size="xs" align="left" width="100%" onClick={() => { setRenameValue(file.fileName); setMenuView('rename'); }}>
-                        <Icon name="FiEdit" size="xs" />
-                        Rename
-                    </Button>
-                    <Button size="xs" align="left" width="100%" onClick={() => setMenuView('copy')}>
-                        <Icon name="FiCopy" size="xs" />
-                        Make a copy
-                    </Button>
-                    <Button size="xs" align="left" width="100%" onClick={() => setMenuView('move')}>
-                        <Icon name="FiMove" size="xs" />
-                        Move to
-                    </Button>
-                    <Button size="xs" align="left" width="100%" color="error" onClick={() => setMenuView('delete')}>
-                        <Icon name="FiTrash2" size="xs" />
-                        Delete
-                    </Button>
+                    {extraActions.map((action) => (
+                        <Button key={action.label} size="xs" align="left" width="100%" onClick={() => action.onClick(file)}>
+                            <Icon name={action.icon} size="xs" />
+                            {action.label}
+                        </Button>
+                    ))}
+                    {renderShareForm && (
+                        <Button size="xs" align="left" width="100%" onClick={() => setMenuView('share')}>
+                            <Icon name={shareIcon} size="xs" />
+                            {shareLabel}
+                        </Button>
+                    )}
+                    {onRename && (
+                        <Button size="xs" align="left" width="100%" onClick={() => { setRenameValue(file.fileName); setMenuView('rename'); }}>
+                            <Icon name="FiEdit" size="xs" />
+                            Rename
+                        </Button>
+                    )}
+                    {renderCopyForm && (
+                        <Button size="xs" align="left" width="100%" onClick={() => setMenuView('copy')}>
+                            <Icon name="FiCopy" size="xs" />
+                            Make a copy
+                        </Button>
+                    )}
+                    {renderMoveForm && (
+                        <Button size="xs" align="left" width="100%" onClick={() => setMenuView('move')}>
+                            <Icon name="FiMove" size="xs" />
+                            Move to
+                        </Button>
+                    )}
+                    {onDelete && (
+                        <Button size="xs" align="left" width="100%" color="error" onClick={() => setMenuView('delete')}>
+                            <Icon name="FiTrash2" size="xs" />
+                            Delete
+                        </Button>
+                    )}
                 </>
             )}
 
@@ -125,7 +142,7 @@ const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect,
             {menuView === 'delete' && (
                 <>
                     <Typography size="xs" weight="semibold">Delete "{file.fileName}"?</Typography>
-                    <Typography size="xs" color="secondary">This action cannot be undone.</Typography>
+                    <Typography size="xs" color="secondary">{deleteNote}</Typography>
                     <Container layout="flex" justify="end" width="100%">
                         <ButtonGroup spaced selectable={false} justify="end">
                             <Button size="xs" variant="ghost" onClick={resetMenu}>Cancel</Button>
@@ -150,6 +167,7 @@ const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect,
             className={`file-list-row${selected ? ' file-list-row--selected' : ''}`}
             style={{ display: 'table-row', cursor: 'pointer' }}
             genie={{ trigger: 'contextmenu', content: contextMenu, position: 'auto' }}
+            {...dragProps(file, dragData, onDropInto)}
         >
             {selectionMode && (
                 <div style={{ ...cellStyle, width: '32px', padding: '8px 4px' }} onClick={(e) => e.stopPropagation()}>
@@ -158,7 +176,7 @@ const FileListRow = ({ file, onDelete, onRename, onDownload, selected, onSelect,
             )}
             <div style={{ ...cellStyle, overflow: 'hidden' }} onClick={handleOpen} title={file.fileName}>
                 <Container layout="flex" align="center" gap="sm" wrap={false} width="100%" style={{ minWidth: 0 }}>
-                    <Icon name={getFileIcon(file)} size="sm" color={file.type === 'directory' ? 'primary' : 'secondary'} />
+                    <Icon name={file.icon || getFileIcon(file)} size="sm" color={file.type === 'directory' ? 'primary' : 'secondary'} />
                     <FileName file={file} style={{ flex: 1 }} />
                 </Container>
             </div>

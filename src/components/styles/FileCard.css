@@ -36,3 +36,10 @@
 .file-list-row.file-list-row--selected {
     background-color: color-mix(in srgb, var(--primary-color) 12%, transparent);
 }
+
+/* A listing that takes the files being dragged over it (from This computer, My Drive, File Explorer or Finder). */
+.file-drop-target {
+    outline: 2px dashed var(--primary-color);
+    outline-offset: -6px;
+    border-radius: var(--border-radius, 8px);
+}

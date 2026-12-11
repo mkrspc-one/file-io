@@ -3,6 +3,7 @@ import { useTheme } from '@contexts/ThemeContext';
 import { useGeniePortal } from './Genie';
 import Icon from './Icon';
 import Badge from './Badge';
+import Button from './Button';
 
 /**
  * FloatingActionButton - Enhanced floating action button with complete positional awareness
@@ -20,6 +21,7 @@ import Badge from './Badge';
  * - Draggable functionality within parent container boundaries
  * - Icon-based design with standardized icon prop (no children support)
  * - Optional badge support with auto-positioning (max 10 characters)
+ * - Optional helper buttons (`actions`) that unfold from it on a click, away from its edge
  *
  * Positioning System:
  * - Automatically detects parent container type (Page, Card, Container)
@@ -40,6 +42,12 @@ export const FloatingActionButton = forwardRef(({
     badge = null, // Badge text (max 10 characters) to display
     badgeColor = 'error', // Badge color variant
     position = 'bottom-right', // 'top-left', 'top', 'top-right', 'left', 'right', 'bottom-left', 'bottom', 'bottom-right'
+    // Helper buttons that unfold from the FAB on a click: [{ icon, label, onClick, selected, color, disabled, tip, children }]
+    // (tip: extra props for the button, such as a guide's; children: the chosen helper's own helpers, unfolding beside it
+    // while every helper stays in place). Each is
+    // a round button one size smaller, named by its label on hover; choosing one, clicking elsewhere or Escape folds them.
+    actions = null,
+    actionsDirection = 'auto', // 'auto' (away from the FAB's edge), 'up', 'down', 'left', 'right'
     theme = null, // Optional theme override
     width = null, // Width value (e.g., '100%', '200px', 'auto')
     height = null, // Height value (e.g., '2rem', '32px', 'auto')
@@ -134,6 +142,39 @@ export const FloatingActionButton = forwardRef(({
     }, [genie, genieTrigger, fabTheme]);
 
     const {triggerProps, GeniePortal} = useGeniePortal(genieConfig, fabRef, onGenieShow, onGenieHide);
+
+    // Helper buttons: open or folded, and which way they unfold.
+    const helpers = Array.isArray(actions) && actions.length > 0 ? actions : null;
+    const [unfolded, setUnfolded] = useState(false);
+    const unfoldTo = actionsDirection !== 'auto' ? actionsDirection
+        : position.startsWith('top') ? 'down'
+            : position.startsWith('bottom') ? 'up'
+                : position === 'left' ? 'right' : position === 'right' ? 'left' : 'up';
+    useEffect(() => {
+        if (!helpers || !unfolded) return undefined;
+        const away = (event) => {
+            if (fabContainerRef.current && !fabContainerRef.current.contains(event.target)) setUnfolded(false);
+        };
+        const escape = (event) => {
+            if (event.key === 'Escape') setUnfolded(false);
+        };
+        document.addEventListener('pointerdown', away);
+        document.addEventListener('keydown', escape);
+        return () => {
+            document.removeEventListener('pointerdown', away);
+            document.removeEventListener('keydown', escape);
+        };
+    }, [helpers, unfolded]);
+    // Folded helpers stay drawn while they fade out.
+    const [drawn, setDrawn] = useState(false);
+    useEffect(() => {
+        if (unfolded) {
+            setDrawn(true);
+            return undefined;
+        }
+        const timer = setTimeout(() => setDrawn(false), 160);
+        return () => clearTimeout(timer);
+    }, [unfolded]);
 
     // Generate CSS classes
     const getVariantClass = () => {
@@ -601,9 +642,11 @@ export const FloatingActionButton = forwardRef(({
         `.trim().replace(/\s+/g, ' ')}
                 disabled={disabled}
                 onClick={(e) => {
+                    if (helpers) setUnfolded((open) => !open);
                     if (onClick) onClick(e);
                     if (triggerProps?.onClick) triggerProps.onClick(e);
                 }}
+                aria-expanded={helpers ? unfolded : undefined}
                 onMouseDown={draggable ? handleDragStart : undefined}
                 onTouchStart={draggable ? handleDragStart : undefined}
                 data-theme={fabTheme}
@@ -627,6 +670,37 @@ export const FloatingActionButton = forwardRef(({
                 >
                     {String(badge).slice(0, 10)}
                 </Badge>
+            )}
+
+            {/* Helper buttons, unfolded away from the FAB's edge */}
+            {helpers && (unfolded || drawn) && (
+                <div className={`fab-actions fab-actions-${unfoldTo} ${unfolded ? '' : 'fab-actions-leaving'}`} role="menu">
+                    {helpers.map((action, index) => [action, ...(action.selected && action.children?.length ? action.children : [])]).map((group, index) => (
+                        <div key={group[0].label || index} className="fab-actions-group">
+                        {group.map((action, inner) => (
+                        <Button
+                            key={action.label || inner}
+                            round
+                            size={{ xs: 'xxs', sm: 'xs', md: 'sm', lg: 'md', xl: 'lg' }[size] || 'sm'}
+                            color={action.color || 'primary'}
+                            selected={Boolean(action.selected)}
+                            disabled={Boolean(action.disabled)}
+                            title={action.label}
+                            aria-label={action.label}
+                            role="menuitem"
+                            {...(action.tip || {})}
+                            onClick={(event) => {
+                                // A helper with its own helpers stays open, so they can be chosen next.
+                                if (!action.children?.length) setUnfolded(false);
+                                action.onClick?.(event);
+                            }}
+                        >
+                            <Icon name={action.icon} size={{ xs: 'xxs', sm: 'xs', md: 'sm', lg: 'md', xl: 'lg' }[size] || 'sm'} />
+                        </Button>
+                        ))}
+                        </div>
+                    ))}
+                </div>
             )}
 
             {/* Genie Integration - Rendered within the same positioned container */}

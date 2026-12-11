@@ -1,20 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@contexts/AuthContext';
-import {
-    Page,
-    Container,
-    Card,
-    Input,
-    Button,
-    Typography,
-    Icon,
-    Switch
-} from '@components/Components';
+import { useNotification } from '@contexts/NotificationContext';
+import { Container, Input, Button, Switch } from '@components/Components';
+import { AuthCard } from './LoginPage';
 
-export const BY_WORDS = { splitBy: 'words' };
-
-const SignupPage = () => {
+export const SignupPage = () => {
     const navigate = useNavigate();
     const [formData, setFormData] = useState({
         firstName: '',
@@ -26,37 +17,34 @@ const SignupPage = () => {
     });
     const [isLoading, setIsLoading] = useState(false);
     const [agreed, setAgreed] = useState(false);
-    const [fieldErrors, setFieldErrors] = useState({});
     const { signup } = useAuth();
-
-    // Parse "Validation error: field: message, field2: message2" from server
-    const parseFieldErrors = (message) => {
-        if (!message) return {};
-        const cleaned = message.replace(/^Validation error:\s*/i, '');
-        const result = {};
-        const parts = cleaned.split(/,\s*(?=[a-zA-Z][\w.]*:\s)/);
-        parts.forEach(part => {
-            const colonIdx = part.indexOf(': ');
-            if (colonIdx !== -1) {
-                const field = part.substring(0, colonIdx).trim();
-                const msg = part.substring(colonIdx + 2).trim();
-                result[field] = msg;
-            }
-        });
-        return result;
-    };
+    const { error: showError, success: showSuccess } = useNotification();
 
     const handleInputChange = (e) => {
         const { name, value } = e.target;
-        setFormData(prev => ({ ...prev, [name]: value }));
-        // Clear any server-side field error when user edits that field
-        if (fieldErrors[name]) {
-            setFieldErrors(prev => { const n = { ...prev }; delete n[name]; return n; });
+        setFormData(prev => ({
+            ...prev,
+            [name]: value
+        }));
+    };
+
+    const validateForm = () => {
+        // Check if all required fields are filled
+        const requiredFields = ['firstName', 'lastName', 'username', 'email', 'password', 'confirmPassword'];
+        
+        for (const field of requiredFields) {
+            if (!formData[field]) {
+                showError('Fill in every field to create an account.');
+                return false;
+            }
         }
+        return true;
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+
+        if (!validateForm()) return;
 
         setIsLoading(true);
 
@@ -64,15 +52,10 @@ const SignupPage = () => {
             const signupData = { ...formData, acceptTerms: true };
             delete signupData.confirmPassword;
 
-            await signup(signupData);
-            // AuthContext already called showSuccess and set the user
-            navigate('/dashboard');
-        } catch (error) {
-            // AuthContext already showed the toast; also surface errors inline on inputs
-            const parsed = parseFieldErrors(error.response?.data?.message);
-            if (Object.keys(parsed).length > 0) {
-                setFieldErrors(parsed);
-            }
+            const result = await signup(signupData);
+            
+            if (result) navigate('/dashboard');
+        } catch {
         } finally {
             setIsLoading(false);
         }
@@ -88,164 +71,41 @@ const SignupPage = () => {
         agreed;
 
     return (
-        <Page layout="flex" align="center" justify="center" background="waves" backgroundFade="radial">
-                <Card layout="flex-column" gap="none" align="center">
-                        {/* Header */}
-                        <Container layout="flex-column" gap="sm" align="center">
-                            <Icon name="FaUserPlus" size="lg" color="primary"/>
-                            <Typography as="h1" size="2xl" weight="bold" font="secondary" color="primary" animation="blur" animationDuration={700} animationConfig={BY_WORDS}>
-                                Create Account
-                            </Typography>
-                            <Typography color="muted">
-                                Join us today! Create your account to get started.
-                            </Typography>
-                        </Container>
-
-                        {/* Signup Form */}
-                        <Container
-                          as="form"
-                          layout="flex-column"
-                          gap="md"
-                          align="center"
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              handleSubmit(e);
-                            }
-                          }}
-                          onSubmit={handleSubmit}
-                        >
-                            {/* Name Fields */}
-                            <Container layout="grid" columns={2} gap="xs" padding="none">
-                                <Input
-                                    name="firstName"
-                                    variant="floating"
-                                    label="First Name"
-                                    value={formData.firstName}
-                                    onChange={handleInputChange}
-                                    required
-                                    icon="FaUser"
-                                    autoComplete="given-name"
-                                    validationState={fieldErrors.firstName ? 'error' : 'default'}
-                                    helpText={fieldErrors.firstName || ''}
-                                />
-
-                                <Input
-                                    type="text"
-                                    name="lastName"
-                                    label="Last Name"
-                                    variant="floating"
-                                    value={formData.lastName}
-                                    onChange={handleInputChange}
-                                    required
-                                    icon="FaUser"
-                                    autoComplete="family-name"
-                                    validationState={fieldErrors.lastName ? 'error' : 'default'}
-                                    helpText={fieldErrors.lastName || ''}
-                                />
-
-                                {/* Username and Email */}
-                                <Input
-                                    type="text"
-                                    name="username"
-                                    label="Username"
-                                    variant="floating"
-                                    value={formData.username}
-                                    onChange={handleInputChange}
-                                    required
-                                    icon="FaAt"
-                                    autoComplete="username"
-                                    validationState={fieldErrors.username ? 'error' : 'default'}
-                                    helpText={fieldErrors.username || ''}
-                                />
-
-                                <Input
-                                    type="email"
-                                    name="email"
-                                    label="Email Address"
-                                    variant="floating"
-                                    value={formData.email}
-                                    onChange={handleInputChange}
-                                    required
-                                    icon="FaEnvelope"
-                                    autoComplete="email"
-                                    validationState={fieldErrors.email ? 'error' : 'default'}
-                                    helpText={fieldErrors.email || ''}
-                                />
-                            </Container>
-                            {/* Password Fields */}
-                            <Container layout="flex" gap="xs" padding="none">
-                            <Input
-                                type="password"
-                                name="password"
-                                label="Password"
-                                variant="floating"
-                                value={formData.password}
-                                onChange={handleInputChange}
-                                required
-                                icon="FaLock"
-                                autoComplete="new-password"
-                                validationState={fieldErrors.password ? 'error' : 'default'}
-                                helpText={fieldErrors.password || ''}
-                            />
-
-                            <Input
-                                type="password"
-                                name="confirmPassword"
-                                label="Confirm Password"
-                                variant="floating"
-                                value={formData.confirmPassword}
-                                onChange={handleInputChange}
-                                required
-                                icon="FaLock"
-                                confirmField={formData.password}
-                                autoComplete="new-password"
-                            />
-                            </Container>
-
-                            <Container layout="flex-column" gap="xs" padding="none" width="100%">
-                                <Switch size="sm" label="I am 16 or older and agree to the Terms of Service, and I have read the Privacy Policy." checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
-                                <Container layout="flex" gap="xs" padding="none">
-                                    <Button size="xxs" variant="ghost" onClick={() => window.open('/terms', '_blank', 'noopener')}>Terms of Service</Button>
-                                    <Button size="xxs" variant="ghost" onClick={() => window.open('/privacy', '_blank', 'noopener')}>Privacy Policy</Button>
-                                </Container>
-                            </Container>
-                            <Button
-                                type="submit"
-                                color="primary"
-                                disabled={!isFormValid || isLoading}
-                                onClick={handleSubmit}
-                                width="75%"
-                            >
-                                {isLoading ? (
-                                    <>
-                                        <Icon name="FaSpinner"/>
-                                        Creating Account...
-                                    </>
-                                ) : (
-                                    <>
-                                        <Icon name="FaUserPlus"/>
-                                        Create Account
-                                    </>
-                                )}
-                            </Button>
-                        </Container>
-
-                        {/* Switch to Login */}
-                        <Container layout="flex" justify="center" gap="sm">
-                            <Typography size="sm">
-                                Already have an account?
-                            </Typography>
-                            <Button
-                                color="tertiary"
-                                size="sm"
-                                onClick={() => navigate('/login')}
-                            >
-                                <Icon name="FaSignInAlt"/>
-                                Sign In
-                            </Button>
-                        </Container>
-                </Card>
-        </Page>
+        <AuthCard
+            title="Create an account"
+            lead="One sign-in for Filesystem One and Mollama."
+            maxWidth="520px"
+            onKeyDown={(event) => {
+                if (event.key === 'Enter') handleSubmit(event);
+            }}
+            onSubmit={handleSubmit}
+            footer={(
+                <Button size="sm" variant="ghost" align="start" onClick={() => navigate('/login')}>
+                    Already have an account? Sign in
+                </Button>
+            )}
+        >
+            <Container layout="grid" columns={2} gap="md" padding="none" width="100%">
+                <Input name="firstName" label="First name" value={formData.firstName} onChange={handleInputChange} required width="100%" autoComplete="given-name" />
+                <Input type="text" name="lastName" label="Last name" value={formData.lastName} onChange={handleInputChange} required width="100%" autoComplete="family-name" />
+            </Container>
+            <Input type="text" name="username" label="Username" value={formData.username} onChange={handleInputChange} required width="100%" autoComplete="username" />
+            <Input type="email" name="email" label="Email address" value={formData.email} onChange={handleInputChange} required width="100%" autoComplete="email" />
+            <Container layout="grid" columns={2} gap="md" padding="none" width="100%">
+                <Input type="password" name="password" label="Password" value={formData.password} onChange={handleInputChange} required width="100%" autoComplete="new-password" />
+                <Input type="password" name="confirmPassword" label="Confirm password" value={formData.confirmPassword} onChange={handleInputChange} required width="100%" confirmField={formData.password} autoComplete="new-password" />
+            </Container>
+<Container layout="flex-column" gap="xs" padding="none" width="100%">
+                <Switch size="sm" label="I am 16 or older and agree to the Terms of Service, and I have read the Privacy Policy." checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+                <Container layout="flex" gap="xs" padding="none">
+                    <Button size="xxs" variant="ghost" onClick={() => window.open('/terms', '_blank', 'noopener')}>Terms of Service</Button>
+                    <Button size="xxs" variant="ghost" onClick={() => window.open('/privacy', '_blank', 'noopener')}>Privacy Policy</Button>
+                </Container>
+            </Container>
+            <Button type="submit" size="lg" color="secondary" variant="solid" width="100%" disabled={!isFormValid || isLoading} onClick={handleSubmit}>
+                {isLoading ? 'Creating your account…' : 'Create an account'}
+            </Button>
+        </AuthCard>
     );
 };
 

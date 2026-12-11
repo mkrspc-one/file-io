@@ -11,6 +11,7 @@ import { listFontKeys, ensureFontsLoaded } from '@/styles/font.registry';
 import { GALLERY_THEMES } from '@/styles/theme.gallery';
 import { integrationService } from '@/client/integration.client';
 import { useDesktopDownloads } from '@/client/app.client';
+import localFiles from '@/client/local.client';
 import {
     Page,
     Container,
@@ -148,6 +149,62 @@ const AccountTab = ({ user }) => {
                 </>
             )}
         </Container>
+    );
+};
+
+// ─── The files on this computer ──────────────────────────────────────────────
+// Whether Filesystem One may open the files on this computer, and the place to withdraw it. In the desktop app it is one
+// agreement for the whole computer; in a browser, each folder the person picked.
+
+const LocalFilesSection = () => {
+    const { success: showSuccess, error: showError } = useNotification();
+    const [access, setAccess] = useState(null);
+    const read = useCallback(() => localFiles.state().then(setAccess).catch(() => setAccess(null)), []);
+    useEffect(() => { read(); }, [read]);
+    if (!access?.mode) return null;
+    const act = async (work, done) => {
+        try {
+            await work();
+            if (done) showSuccess(done);
+        } catch (err) {
+            showError(err.message);
+        }
+        read();
+    };
+    if (access.mode === 'desktop') {
+        return (
+            <>
+            <Section
+                title="The files on this computer"
+                note={access.allowed ? 'Filesystem One may open, change, move and delete the files on this computer. Nothing is uploaded unless you choose.' : 'Filesystem One cannot open the files on this computer.'}
+                action={access.allowed
+                    ? <Button size="xs" color="error" onClick={() => act(() => localFiles.withdraw(), 'Filesystem One can no longer open the files on this computer')}><Icon name="FiX" size="xs" /> Withdraw</Button>
+                    : <Button size="xs" color="primary" onClick={() => act(() => localFiles.allow())}><Icon name="FiCheck" size="xs" /> Allow</Button>}
+            />
+            <Divider color="surface" margin="xs" />
+            </>
+        );
+    }
+    return (
+        <>
+        <Section
+            title="Folders on this computer"
+            note="Folders you chose to open in this browser. Forgetting one ends Filesystem One's access to it."
+            action={<Button size="xs" color="secondary" onClick={() => act(() => localFiles.pickFolder())}><Icon name="FiFolderPlus" size="xs" /> Choose a folder</Button>}
+        >
+            {(access.folders || []).length === 0 && <Typography size="xs" color="muted">None.</Typography>}
+            {(access.folders || []).map((folder) => (
+                <Container key={folder.id} layout="flex" justify="between" align="center" padding="none" width="100%">
+                    <Container layout="flex" align="center" gap="xs" padding="none">
+                        <Icon name="FiFolder" size="xs" />
+                        <Typography size="xs">{folder.name}</Typography>
+                    </Container>
+                    <Button size="xxs" color="secondary" onClick={() => act(() => localFiles.forgetFolder(folder.id), `Forgot ${folder.name}`)}>Forget</Button>
+                </Container>
+            ))}
+        </Section>
+        <Divider color="surface" margin="xs" />
+        </>
     );
 };
 
@@ -317,6 +374,8 @@ const SecurityTab = () => {
 
     return (
         <Container layout="flex-column" gap="lg" width="100%" maxWidth="760px" margin="auto">
+            <LocalFilesSection />
+
             {/* 2FA */}
             <Container layout="flex-column" gap="sm" width="100%">
                 <Container layout="flex" justify="between" align="center" width="100%" wrap={false}>

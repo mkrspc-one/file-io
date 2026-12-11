@@ -18,15 +18,65 @@
     -webkit-overflow-scrolling: touch;
 }
 
-.page-header {
-    width: 100%;
+/* ===== The app's one frame =====
+   A framed page centres its title row and its content in one column, so every page has the same left and right
+   edge. The title row keeps 72px clear at the top right corner of the window for the floating navigation button. */
+.page.page-framed,
+.themed-page.page-framed {
+    display: block;
+    padding: 0;
+    margin: 0;
+    /* Room for a scrollbar on both sides, so the column sits in the middle of the window and the rails beside it
+       are centred in equal spaces. */
+    scrollbar-gutter: stable both-edges;
+}
+
+.page-frame {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+    width: min(100% - 2 * var(--page-gutter, 1.5rem), var(--page-max-width, 1280px));
+    min-height: 100%;
     margin: 0 auto;
-    padding: var(--spacing-lg);
-    border-bottom: 1px solid var(--border-color, #e5e7eb);
+    padding: var(--spacing-xl) 0 var(--spacing-3xl);
+    box-sizing: border-box;
+}
+
+.page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md) var(--spacing-lg);
+    min-height: var(--control-h-lg);
+    padding-inline-end: max(0px, calc(4.5rem - (100vw - min(100vw - 2 * var(--page-gutter, 1.5rem), var(--page-max-width, 1280px))) / 2));
+}
+
+.page-header-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
 }
 
 .page-header h1 {
     margin: 0;
+}
+
+.page-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+/* The body never shrinks: the page scrolls, so a section is never squeezed under its own content. */
+.page-frame > .page-body {
+    flex: 1 0 auto;
+}
+
+.page-frame > .page-body > * {
+    flex-shrink: 0;
 }
 
 .page-content {
@@ -385,9 +435,9 @@
 .bg-tone-text { --bg-tone: var(--text-color); }
 
 /* ===== Intensity ===== */
-.bg-intensity-subtle { --bg-alpha: 12%; }
+.bg-intensity-subtle { --bg-alpha: 11%; }
 .bg-intensity-medium { --bg-alpha: 22%; }
-.bg-intensity-strong { --bg-alpha: 40%; }
+.bg-intensity-strong { --bg-alpha: 38%; }
 
 /* ===== Pattern scale ===== */
 .bg-size-sm { --bg-size: 16px; }
@@ -664,7 +714,7 @@
    the same pairing as the patterns (surface / background -> primary,
    primary -> secondary, secondary -> tertiary, tertiary -> secondary). */
 .bg-gradient {
-    --bg-gradient-to: color-mix(in srgb, var(--bg-tone) min(100%, calc(var(--bg-alpha-effective) * 4)), transparent);
+    --bg-gradient-to: color-mix(in srgb, var(--bg-tone) min(100%, calc(var(--bg-alpha-effective) * 3)), transparent);
 }
 
 .has-background.bg-gradient::before {
@@ -707,6 +757,79 @@
     .has-background::before {
         animation: none !important;
     }
+}
+
+/* ===== Edge rails: fixed in the space beside the page's column, centred in it; a floating button stands in where there is no room ===== */
+.page-rail {
+    /* The width of the space between the screen's edge and the page's column. */
+    --page-side: calc((100% - min(100% - 2 * var(--page-gutter, 1.5rem), var(--page-max-width, 1280px))) / 2);
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: calc(var(--z-fab, 100000) - 1);
+    display: none;
+    /* The rail's own width grows with the screen and has a most; it is centred in the space beside the column. */
+    width: min(var(--page-side), var(--rail-width));
+    max-height: 90vh;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    /* Nothing is clipped, so a button that lifts on hover is never cut off. */
+    overflow: visible;
+    /* The space itself lets the page under it be used; only what is in it takes the pointer. */
+    pointer-events: none;
+}
+
+.page-rail > * {
+    pointer-events: auto;
+}
+
+/* A rail stands near the screen's edge, never over the page's column. One column of buttons sits in the middle of the
+   rail; with a section's subsections, the two columns go to its two sides. */
+.page-rail-left,
+.page-rail-buttons {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.page-rail-left {
+    --rail-width: clamp(6rem, 4.5vw, 7.5rem);
+    left: max(var(--spacing-sm), min(2vw, (var(--page-side) - var(--rail-width)) / 2));
+}
+
+.page-rail-left > :only-child,
+.page-rail-buttons > :only-child {
+    margin-inline: auto;
+}
+
+.page-rail-right {
+    --rail-width: clamp(10rem, 9vw, 13rem);
+    right: max(var(--spacing-sm), min(2vw, (var(--page-side) - var(--rail-width)) / 2));
+}
+
+.page-rail-right:not(.page-rail-buttons) {
+    flex-direction: column;
+    align-items: center;
+}
+
+.page-rail-right.page-rail-buttons {
+    --rail-width: clamp(6rem, 4.5vw, 7.5rem);
+}
+
+.page-rail-right:not(.page-rail-buttons) > * {
+    width: calc(100% - 2 * var(--spacing-md));
+}
+
+@media (min-width: 1440px) {
+    .page-rail-left { display: flex; }
+    .page-rail-fab-left { display: none; }
+}
+
+@media (min-width: 1760px) {
+    .page-rail-right { display: flex; }
+    .page-rail-fab-right { display: none; }
 }
 
 /* ==========================================================================
@@ -1080,7 +1203,7 @@
     height: 100%;
 }
 
-/* Meteors: seven hairline streaks across a sky turned 35 degrees. Each is brightest at its head, a small lit point,
+/* Meteors: eight hairline streaks across a sky turned 35 degrees. Each is brightest at its head, a small lit point,
    and fades to nothing behind it; most are in the tone, one is lit in the next colour. They cross in turn and are
    out of sight for more than half of their time. */
 .bg-effect {
@@ -1197,7 +1320,6 @@
 .bg-effect.bg-effect-still > .bg-sky > i:nth-child(5) { translate: 14cqw 0; }
 .bg-effect.bg-effect-still > .bg-sky > i:nth-child(7) { translate: 78cqw 0; }
 
-
 .bg-effect-still > .bg-dot {
     transition: none;
 }
@@ -1254,3 +1376,27 @@
 }
 
 .bg-motion-drift:is(.bg-halo, .bg-mist, .bg-paper, .bg-dunes, .bg-sunrise, .bg-nebula, .bg-ribbons, .bg-blocks) { --bg-time: 18s; }
+
+/* A rail button that cannot be used yet still says what it is when pointed at. */
+.page-rail .button[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* ASCII effects (AsciiEffect.jsx): llamas and flowers drawn in characters. The layer's tone colours every piece;
+   with none, each piece keeps a colour of the theme's own. Strength is how much shows, and a fade cuts it as it cuts
+   the pattern. */
+.bg-effect > .ascii-layer { position: absolute; inset: 0; overflow: hidden; font: 700 var(--ascii-size, 9px)/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; opacity: 0.75; }
+.bg-effect.bg-size-sm > .ascii-layer { --ascii-size: 7px; }
+.bg-effect.bg-size-lg > .ascii-layer { --ascii-size: 12px; }
+.bg-effect.bg-intensity-subtle > .ascii-layer { opacity: 0.45; }
+.bg-effect.bg-intensity-medium > .ascii-layer { opacity: 0.75; }
+.bg-effect.bg-intensity-strong > .ascii-layer { opacity: 1; }
+.bg-effect[class*="bg-fade-"] > .ascii-layer { -webkit-mask-image: var(--bg-fade); mask-image: var(--bg-fade); }
+.ascii-layer > .ascii-piece { position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; background: none; font: inherit; letter-spacing: 0; white-space: pre; transform-origin: 50% 100%; will-change: transform, opacity; user-select: none; opacity: 0; color: var(--text-color); }
+.ascii-layer > .ascii-primary { color: var(--primary-color); }
+.ascii-layer > .ascii-secondary { color: var(--secondary-color); }
+.ascii-layer > .ascii-tertiary { color: var(--tertiary-color); }
+.ascii-layer > .ascii-warning { color: var(--warning-color); }
+.ascii-layer > .ascii-stem { color: var(--success-color); }
+.bg-effect[class*="bg-tone-"] > .ascii-layer > .ascii-piece { color: var(--bg-tone); }

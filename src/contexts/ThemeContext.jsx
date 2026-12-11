@@ -77,15 +77,32 @@ injectThemes(GALLERY_THEMES);
 
 // The background a theme gives every page: its `--page-background`, the name of one of Page's backgrounds, or 'none'
 // for clear pages. Empty when the theme sets none, and each page keeps its own. Page draws it.
+// What a theme itself sets for a variable. The probe stands in a wrapper that resets it, so a value is never
+// inherited from the theme on screen (on <body>) by a theme that sets none.
+const themeValue = (name, variable) => {
+  const wrapper = document.createElement('div');
+  wrapper.hidden = true;
+  wrapper.style.setProperty(variable, 'initial');
+  const probe = document.createElement('div');
+  probe.className = `theme-${name}`;
+  wrapper.appendChild(probe);
+  document.body.appendChild(wrapper);
+  const value = getComputedStyle(probe).getPropertyValue(variable).trim();
+  wrapper.remove();
+  return value;
+};
 const backgrounds = new Map();
+const effectsOf = new Map();
+// The same for an effect laid over every page: its `--page-effect`.
+const themeEffect = (name) => {
+  if (!effectsOf.has(name)) {
+    effectsOf.set(name, themeValue(name, '--page-effect'));
+  }
+  return effectsOf.get(name);
+};
 const themeBackground = (name) => {
   if (!backgrounds.has(name)) {
-    const probe = document.createElement('div');
-    probe.className = `theme-${name}`;
-    probe.hidden = true;
-    document.body.appendChild(probe);
-    backgrounds.set(name, getComputedStyle(probe).getPropertyValue('--page-background').trim());
-    probe.remove();
+    backgrounds.set(name, themeValue(name, '--page-background'));
   }
   return backgrounds.get(name);
 };
@@ -128,7 +145,7 @@ export const EFFECTS = [
   { id: 'railSlide', where: 'Pages', kind: 'subtle', label: 'Section buttons slide out', note: 'A chosen section\'s own buttons slide out from beside it.', on: true },
   { id: 'railGlide', where: 'Pages', kind: 'subtle', label: 'Section buttons make room', note: 'The first column glides aside instead of stepping.', on: true },
   { id: 'pageEnter', where: 'Pages', kind: 'lively', label: 'Pages fade in', note: 'Every page fades in as it opens.', on: false },
-  { id: 'pageCross', where: 'Pages', kind: 'dramatic', label: 'Pages cross-fade', note: 'Going from one page to another fades the old into the new, from the navigation menu.', on: false }
+  { id: 'pageCross', where: 'Pages', kind: 'dramatic', label: 'Pages cross-fade', note: 'Going from one page to another fades the old into the new, from the navigation menu.', on: false },
 ];
 export const EFFECT_PRESETS = {
   none: () => false,
@@ -451,6 +468,7 @@ export const ThemeProvider = ({ children, theme: overrideTheme }) => {
     setEffects,
     applyEffects,
     themeBackground,
+    themeEffect,
     getThemeInfo: (themeName) => allThemes[themeName] || null,
     isNestedProvider,
     isOverride: !!overrideTheme,

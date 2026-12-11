@@ -6,6 +6,7 @@ import { crossFade } from './Effects';
 import { GALLERY_THEMES } from '../styles/theme.gallery.js';
 import { loadThemeFonts } from '../styles/theme.compiler.js';
 import { NotificationsMenu } from './AppNotifications';
+import localFiles from '../client/local.client';
 import { Badge, Button, ButtonGroup, CircularProgress, Container, FloatingActionButton, Icon, Page, Switch, Typography } from './Components';
 
 const LOADING_MESSAGES = [
@@ -151,6 +152,16 @@ export const Navigation = ({
                 path: '/signup',
                 publicOnly: true
             });
+
+            // The files on this computer need no account, in the desktop app or a browser that can open folders.
+            if (localFiles.mode()) {
+                items.push({
+                    id: 'computer',
+                    label: 'This computer',
+                    icon: 'FiMonitor',
+                    path: '/computer'
+                });
+            }
         }
 
         return items.filter(item =>

@@ -142,8 +142,10 @@ const TreeNode = React.memo(({
     const {isExpanded, isSelected, hasChildren, isDisabled} = nodeState;
     const {
     showIcons, expandIcon, collapseIcon, leafIcon, nodeIcon, indentPixels,
-    allowDragDrop, renderNode, renderNodeContent, resolvedIconSize
+    allowDragDrop, renderNode, renderNodeContent, resolvedIconSize, dropInto
     } = treeConfig;
+    // Something dragged in from outside the tree (a file card) is dropped onto a node that takes it.
+    const takesDrop = !allowDragDrop && dropInto && dropInto.accepts(node);
 
     // Genie integration using simplified portal hook
     const {triggerProps, GeniePortal} = useGeniePortal(
@@ -223,8 +225,8 @@ const TreeNode = React.memo(({
                 onDoubleClick={onNodeDoubleClick ? (e) => onNodeDoubleClick(node, e) : undefined}
                 draggable={allowDragDrop && !isDisabled}
                 onDragStart={allowDragDrop ? (e) => handleDragStart(e, node) : undefined}
-                onDragOver={allowDragDrop ? handleDragOver : undefined}
-                onDrop={allowDragDrop ? (e) => onNodeDrop && onNodeDrop(e, node) : undefined}
+                onDragOver={allowDragDrop ? handleDragOver : takesDrop ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } : undefined}
+                onDrop={allowDragDrop ? (e) => onNodeDrop && onNodeDrop(e, node) : takesDrop ? (e) => { e.preventDefault(); e.stopPropagation(); dropInto.drop(e, node); } : undefined}
             >
                 {/* Expand/Collapse Icon */}
                 {hasChildren && showIcons && (
@@ -313,6 +315,8 @@ export const TreeView = forwardRef(({
     onNodeDoubleClick = null, // Callback: (node, event) => void
     onNodeRightClick = null, // Callback: (node, event) => void
     onNodeDrop = null, // Callback: (draggedNode, targetNode, position) => void
+    onDropInto = null, // Callback: (event, node) => void, for things dragged in from outside the tree
+    canDropInto = null, // (node) => boolean: which nodes take those drops (all when not given)
 
     // Custom renderers
     renderNode = null, // Custom node renderer: (node, { isExpanded, isSelected, level }) => JSX
@@ -692,6 +696,7 @@ export const TreeView = forwardRef(({
         const treeConfig = {
             showIcons, expandIcon, collapseIcon, leafIcon, nodeIcon, indentPixels: getIndentPixels(indentSize),
             allowDragDrop, renderNode, renderNodeContent, resolvedIconSize,
+            dropInto: onDropInto ? { accepts: (one) => (canDropInto ? canDropInto(one) : true), drop: onDropInto } : null,
             theme: treeViewTheme,
             themeSource: theme ? 'local' : 'inherited'
         };

@@ -67,8 +67,18 @@ const fetchCsrfToken = async () => {
     }
 };
 
+// The files on this computer need no account: on those pages, for someone who has never signed in here, nothing
+// is asked of the server until they sign in.
+export const localOnly = () => {
+    try {
+        return /^\/computer(\/|$)/.test(window.location.pathname) && !localStorage.getItem('auth:lastUser');
+    } catch {
+        return false;
+    }
+};
+
 // Initialize CSRF token on module load
-fetchCsrfToken();
+if (!localOnly()) fetchCsrfToken();
 
 // Create shared axios instance with token refresh capability
 const api = axios.create({
@@ -407,9 +417,14 @@ export const useDesktopDownloads = () => {
         const name = window.location.hostname.startsWith('staging.') ? 'FilesystemOne-Staging' : 'FilesystemOne';
         const agent = navigator.userAgent;
         const handheld = /Android|iPhone|iPad/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1);
-        fetch(`https://api.github.com/repos/${INSTALLERS}/releases/latest`)
+        // The live site follows the latest full release. Everywhere else (staging, a local copy) also offers previews
+        // (pre-releases), since that is where they are tried; links then point at that release by its tag.
+        const previews = !/^(www\.)?filesystem\.one$/.test(window.location.hostname);
+        fetch(`https://api.github.com/repos/${INSTALLERS}/releases${previews ? '?per_page=10' : '/latest'}`)
             .then((reply) => (reply.ok ? reply.json() : {}))
-            .then((release) => {
+            .then((answer) => {
+                const release = previews ? (Array.isArray(answer) ? answer : []).find((one) => !one.draft) || {} : answer;
+                const where = release.tag_name ? `download/${release.tag_name}` : 'latest/download';
                 const files = (release.assets || []).map((asset) => asset.name);
                 if (!live) return;
                 setDownloads(DESKTOP_SYSTEMS.filter((system) => files.includes(`${name}${system.ending}`)).map(({ id, label, icon, ending, agent: pattern }) => ({
@@ -417,7 +432,8 @@ export const useDesktopDownloads = () => {
                     label,
                     icon,
                     mine: !handheld && pattern.test(agent),
-                    open: () => window.open(`https://github.com/${INSTALLERS}/releases/latest/download/${name}${ending}`, '_blank', 'noopener')
+                    version: String(release.tag_name || '').replace(/^v/, '') || null,
+                    open: () => window.open(`https://github.com/${INSTALLERS}/releases/${where}/${name}${ending}`, '_blank', 'noopener')
                 })));
             })
             .catch(() => undefined);

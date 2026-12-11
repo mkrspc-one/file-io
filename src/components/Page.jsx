@@ -1,8 +1,13 @@
-import React, { forwardRef, useEffect, useMemo, useRef } from 'react';
+import React, { forwardRef, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import AsciiEffect, { ASCII_EFFECTS } from './AsciiEffect';
 import { ThemeProvider, useTheme } from '@contexts/ThemeContext';
 import Typography from './Typography';
 import Container from './Container';
+import Button from './Button';
+import ButtonGroup from './ButtonGroup';
+import Icon from './Icon';
 import { useGeniePortal } from './Genie';
+import FloatingActionButton from './FloatingActionButton';
 
 // =============================================================================
 // DECORATIVE BACKGROUNDS
@@ -31,7 +36,7 @@ export const BACKGROUNDS = [...BACKGROUND_PATTERNS, ...BACKGROUND_DYNAMIC, ...BA
 // Effects are a second layer over the background, still behind the content (the `effect` prop): any effect goes
 // with any background. Meteors cross it on their own, the trail follows the pointer, and the last three are
 // WebGL (below).
-export const BACKGROUND_EFFECTS = ['meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe'];
+export const BACKGROUND_EFFECTS = ['meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe', 'llamas', 'flowers'];
 
 // Where the pointer is over an element with the trail effect, kept in two variables on its effect layer (not on
 // the element, whose every child would be restyled), written once a frame.
@@ -79,7 +84,7 @@ const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fa
  * backgroundSize      scale of the repeating pattern
  * backgroundMotion    'drift' scrolls a pattern, 'pulse' breathes it, 'none' stops any animation
  * backgroundSpeed     'slow', 'normal' or 'fast': how long one loop of a moving background takes
- * effect              a second layer over the background: 'meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe'
+ * effect              a second layer over the background: 'meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe', 'llamas', 'flowers'
  * backgroundFade      fades the background out: 'radial' toward the edges, 'radial-inverse' toward a clear centre,
  *                     'top' / 'bottom' / 'left' / 'right' toward that side, 'center' from the left and right
  *                     edges toward a clear middle
@@ -163,8 +168,8 @@ const GL_SHADERS = {
         float f = fbm(p * 1.0 + 2.2 * q + t * 0.02);
         float body = smoothstep(0.3, 0.8, f);
         float crease = pow(abs(sin(f * 7.0 + q.x * 2.5)), 24.0) * body;
-        vec3 colour = mix(tone, next, smoothstep(0.25, 0.85, q.y));
-        float a = strength * (0.9 * body + 2.2 * crease);
+        vec3 colour = mix(tone, next, clamp(0.12 * smoothstep(0.25, 0.85, q.y) + 0.8 * crease, 0.0, 1.0));
+        float a = strength * (0.9 * body + 3.0 * crease);
         return vec4(colour * a, a);
     }`,
     // Ripples: contour lines of a slowly moving surface, one pixel wide, every fifth one lit.
@@ -211,11 +216,11 @@ const GL_SHADERS = {
         vec2 c = floor(g) + 0.5;
         float d = length(fract(g) - 0.5);
         float wave = 0.5 + 0.5 * sin(length(c * cell - vec2(0.5 * size.x / size.y, 0.25)) * 8.0 / scale - t * 0.6 + chance(c) * 0.5);
-        float radius = 0.07 + 0.3 * wave * wave;
+        float radius = 0.06 + 0.27 * wave * wave;
         float edge = cell / size.y;
         float dotted = 1.0 - smoothstep(radius - edge * 0.8, radius + edge * 0.8, d);
-        vec3 colour = mix(tone, next, smoothstep(0.55, 1.0, wave));
-        float a = strength * dotted * (0.5 + 1.5 * wave) * 1.5;
+        vec3 colour = mix(tone, next, smoothstep(0.85, 1.0, wave));
+        float a = strength * dotted * (0.35 + 1.4 * wave) * 1.2;
         return vec4(colour * a, a);
     }`,
     // Warp: hairline streaks flying out from the middle, each brightest at its head and fading away behind it.
@@ -239,7 +244,8 @@ const GL_SHADERS = {
     // Globe: a sphere drawn as a graticule of one-pixel lines with a dot where they cross, lit from the upper left.
     globe: `vec4 paint() {
         float radius = 0.44 * size.y * scale;
-        vec2 p = (gl_FragCoord.xy - 0.5 * size) / radius;
+        vec2 centre = vec2(mix(0.5, 0.78, smoothstep(0.9, 1.6, size.x / size.y)) * size.x, 0.5 * size.y);
+        vec2 p = (gl_FragCoord.xy - centre) / radius;
         float one = 1.0 / radius;
         float inside = 1.0 - dot(p, p);
         float rim = 1.0 - smoothstep(one * 0.5, one * 1.6, abs(length(p) - 1.0));
@@ -427,6 +433,7 @@ export const BackgroundEffect = ({ effect, tone = 'auto', intensity = null, spee
             {drawn && <canvas ref={ref} className="bg-canvas" />}
             {effect === 'meteors' && <span className="bg-sky"><i /><i /><i /><i /><i /><i /><i /><i /></span>}
             {effect === 'trail' && <><i className="bg-dot" /><i className="bg-dot" /><i className="bg-dot" /></>}
+            {ASCII_EFFECTS.includes(effect) && <AsciiEffect kind={effect} look={[intensity, speed, size, motion, tone].join('|')} />}
         </span>
     );
 };
@@ -446,6 +453,18 @@ export const Page = forwardRef(({
     children,
     className = '',
     title = '',
+    lead = '', // One line under the title saying what the page is for
+    actions = null, // The page's own actions, shown at the right of the title
+    brand = null, // Shown at the left of the title row in place of a title, for a page whose heading is in its content
+    frame = false, // true keeps the content in the app's one column; a page with a title is always framed
+    // Rails in the spaces beside the page's column, centred in them both ways. Where the screen is too
+    // narrow for them, each becomes one floating button that opens it: the left one at the top left, the right one at
+    // the bottom right. Each is { content, icon, label } or, for a rail of buttons, { actions, icon, label } with each
+    // action { icon, label, onClick, selected, disabled, children }: a column of round buttons, or the floating button's own helper
+    // buttons. The chosen section's `children` (its subsections, the same shape) make a second column beside it, which
+    // shares the space; under the floating button they unfold beside their section, every section staying in place.
+    left = null,
+    right = null,
     // Layout props (same as Container)
     layout = 'block', // 'block', 'flex', 'flex-wrap', 'flex-column', 'grid', 'multicolumn', 'positioned'
     columns = 1, // 1-6 for grid layouts, or 'auto', 'auto-sm', 'auto-lg'
@@ -468,12 +487,12 @@ export const Page = forwardRef(({
     backgroundMotion = null, // 'drift', 'pulse', or 'none' to stop an animated background
     backgroundFade = 'none', // 'none', 'radial', 'radial-inverse', 'top', 'bottom', 'left', 'right', 'center'
     backgroundSpeed = 'normal', // 'slow', 'normal', 'fast': how long one loop of a moving background takes
-    effect = null, // A second layer over the background: 'meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe'
+    effect = null, // A second layer over the background: 'meteors', 'trail', 'silk', 'ripples', 'sparks', 'flicker', 'warp', 'globe', 'llamas', 'flowers'
     effectTone = 'auto', // The effect's own tone ('auto' takes the background's)
     effectIntensity = null, // The effect's own strength: 'subtle', 'medium', 'strong' (null takes the background's)
     effectSpeed = 'normal', // 'slow', 'normal', 'fast'
     effectSize = null, // 'sm', 'md', 'lg': the size of what the effect draws
-    effectFade = null, // where the effect thins out, as backgroundFade
+    effectFade = null, // 'none', 'radial', 'radial-inverse', 'top', 'bottom', 'left', 'right', 'center': where the effect thins out
     effectMotion = null, // 'none' draws one still frame
     backgroundColor = null, // Fill color: 'background' (the default), 'surface', 'primary', 'secondary', 'tertiary' (status colors are not fills)
     // Genie integration props
@@ -518,6 +537,20 @@ export const Page = forwardRef(({
         onGenieShow,
         onGenieHide
     );
+
+    // With the rail-glide effect on, the left rail's first column glides to its new place when a second one appears.
+    const railRef = useRef(null);
+    const railAt = useRef(null);
+    useLayoutEffect(() => {
+        const column = railRef.current?.firstElementChild;
+        if (!column) return;
+        const at = { left: column.getBoundingClientRect().left, width: window.innerWidth };
+        const was = railAt.current;
+        railAt.current = at;
+        if (effectiveTheme.fx?.railGlide && was && was.width === at.width && Math.abs(was.left - at.left) > 1) {
+            column.animate([{ translate: `${was.left - at.left}px 0` }, { translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+        }
+    });
 
     // Layout class generation functions (same as Container)
     const getLayoutClass = () => {
@@ -583,9 +616,13 @@ export const Page = forwardRef(({
     const chosen = effectiveTheme.effects?.pageBackground;
     const themed = BACKGROUNDS.includes(chosen) ? chosen : effectiveTheme.themeBackground(pageTheme);
     // How the person set them (tone, strength, size, fade, animation, speed) goes with what they chose.
+    // With none chosen, a theme that names an effect (its `--page-effect`) gives it to every page, then the page's own,
+    // then the app's (`defaultEffect`, from ThemeContext).
     const chose = BACKGROUND_EFFECTS.includes(effectiveTheme.effects?.pageEffect);
-    const laid = chose ? effectiveTheme.effects.pageEffect : effect;
-    const laidLook = chose ? (effectiveTheme.effects?.pageEffectLook || {}) : { tone: effectTone, intensity: effectIntensity, speed: effectSpeed, size: effectSize, fade: effectFade, motion: effectMotion };
+    const themedEffect = effectiveTheme.themeEffect?.(pageTheme);
+    const laid = chose ? effectiveTheme.effects.pageEffect : (BACKGROUND_EFFECTS.includes(themedEffect) ? themedEffect : effect || effectiveTheme.defaultEffect || null);
+    const laidShape = chose ? (effectiveTheme.effects?.pageEffectLook || {}) : { tone: effectTone, intensity: effectIntensity, speed: effectSpeed, size: effectSize, fade: effectFade, motion: effectMotion };
+    const laidLook = laidShape;
     const backgroundClass = getBackgroundClass(themed
         ? { background: themed, backgroundColor: fill, backgroundTone: look.tone, backgroundIntensity: look.intensity, backgroundSize: look.size, backgroundMotion: look.motion, backgroundFade: look.fade, backgroundSpeed: look.speed, effect: laid }
         : { background, backgroundTone: look.tone || backgroundTone, backgroundIntensity: look.intensity || backgroundIntensity, backgroundSize: look.size || backgroundSize, backgroundMotion: look.motion || backgroundMotion, backgroundFade: look.fade || backgroundFade, backgroundSpeed: look.speed || backgroundSpeed, backgroundColor: fill, effect: laid });
@@ -599,23 +636,72 @@ export const Page = forwardRef(({
         ...props.style
     };
 
+    // A framed page keeps its title row and its content on the same two lines as every other page, and leaves
+    // the corner of the title row free for the floating navigation button.
+    const framed = frame || Boolean(title || brand);
+    const layoutClasses = framed
+        ? 'page-framed'
+        : `${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()}`;
+
     const pageElement = (
         <div
             ref={pageRef}
             {...domProps}
             {...triggerProps}
             style={mergedStyle}
-            className={`page themed-page ${getLayoutClass()} ${getColumnsClass()} ${getGapClass()} ${getPaddingClass()} ${getAlignClass()} ${getJustifyClass()} ${genieConfig ? 'genie-trigger' : ''} ${backgroundClass} theme-${pageTheme} ${className}`}
+            className={`page themed-page ${layoutClasses} ${genieConfig ? 'genie-trigger' : ''} ${backgroundClass} theme-${pageTheme} ${className}`}
             data-theme={pageTheme}
             data-theme-source={theme ? 'local' : 'inherited'}
             data-genie-position={genieConfig?.position || 'auto'}
         >
-            {title && (
-                <Container className="page-header">
-                    <Typography as="h1" color='primary'>{title}</Typography>
-                </Container>
-            )}
-            {children}
+            {framed ? (
+                <div className="page-frame">
+                    {(title || actions || brand) && (
+                        <header className="page-header">
+                            <div className="page-header-text">
+                                {brand}
+                                {title && <Typography as="h1" size="xl" weight="semibold" font="secondary">{title}</Typography>}
+                                {lead && <Typography as="p" size="xs" color="muted" margin="none">{lead}</Typography>}
+                            </div>
+                            {actions && <div className="page-header-actions">{actions}</div>}
+                        </header>
+                    )}
+                    <Container
+                        className="page-body"
+                        layout={layout === 'flex-wrap' ? 'flex' : layout === 'block' ? 'flex-column' : layout}
+                        columns={columns}
+                        gap={gap}
+                        align={layout === 'block' ? 'stretch' : align}
+                        justify={justify}
+                        padding="none"
+                        width="100%"
+                        wrap={layout === 'flex' || layout === 'flex-wrap'}
+                    >
+                        {children}
+                    </Container>
+                </div>
+            ) : children}
+
+            {[['left', left, 'top-left'], ['right', right, 'bottom-right']].filter(([, rail]) => rail?.content || rail?.actions?.length).map(([side, rail, corner]) => (
+                <React.Fragment key={side}>
+                    <aside ref={side === 'left' ? railRef : undefined} className={`page-rail page-rail-${side}${rail.actions ? ' page-rail-buttons' : ''}`} aria-label={rail.label}>
+                        {rail.actions ? [rail.actions, rail.actions.find((action) => action.selected && action.children?.length)?.children].filter(Boolean).map((column, depth) => (
+                            <ButtonGroup key={depth} size="lg" vertical spaced selectable={false}>
+                                {column.map((action) => (
+                                    <Button key={action.label} size="lg" round selected={Boolean(action.selected)} aria-disabled={action.disabled ? true : undefined} title={action.label} aria-label={action.label} onClick={action.disabled ? undefined : action.onClick} {...(action.tip || {})}>
+                                        <Icon name={action.icon} size="md" />
+                                    </Button>
+                                ))}
+                            </ButtonGroup>
+                        )) : rail.content}
+                    </aside>
+                    <div className={`page-rail-fab page-rail-fab-${side}`}>
+                        <FloatingActionButton parentType="page" position={corner} size="lg" icon={rail.icon || 'FiMenu'} aria-label={rail.label} title={rail.label}
+                            actions={rail.actions || null}
+                            genie={rail.actions ? null : { trigger: 'click', position: side === 'left' ? 'bottom' : 'top', content: <Container layout="flex-column" gap="sm" padding="sm">{rail.content}</Container> }} />
+                    </div>
+                </React.Fragment>
+            ))}
 
             <BackgroundEffect effect={laid} tone={laidLook.tone} intensity={laidLook.intensity} speed={laidLook.speed} size={laidLook.size} fade={laidLook.fade} motion={laidLook.motion} />
 
